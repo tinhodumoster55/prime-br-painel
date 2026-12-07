@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   SafeAreaTopScrim,
@@ -23,9 +23,12 @@ import {
   Home,
   Lock,
   LogOut,
+  Maximize,
   Menu,
   MessagesSquare,
+  Monitor,
   PartyPopper,
+  Play,
   Plus,
   QrCode,
   Scale,
@@ -301,6 +304,67 @@ function AuthScreen({
 }
 
 // ---------------------------------------------------------------------------
+// Desktop start screen — "Iniciar" (computer only)
+// On desktop/laptop widths the panel opens first on this simple start
+// screen: logo + one big "Iniciar Painel" button. Tapping it opens the
+// full panel and asks the browser for fullscreen. On phones/tablets
+// (below the lg breakpoint) this screen never appears — the panel opens
+// straight away, exactly as before.
+// ---------------------------------------------------------------------------
+
+function DesktopStartScreen({ onStart }: { onStart: () => void }) {
+  return (
+    <div
+      className="grid min-h-dvh place-items-center px-6 py-10"
+      style={{ background: C.rail }}
+    >
+      <SafeAreaTopScrim backgroundColor={C.rail} />
+      <div className="flex w-full max-w-[600px] flex-col items-center text-center">
+        <span
+          className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#2a2a52] bg-[#232348] px-3.5 py-1.5 text-[13px] font-semibold tracking-wide text-[#b3b3d1] uppercase"
+          aria-label="Versão para computador"
+        >
+          <Monitor className="h-4 w-4" aria-hidden />
+          No computador
+        </span>
+        <img
+          src={logoUrl}
+          alt="SOCIAL PRIME BR — TV Ao Vivo"
+          className="w-full max-w-[440px] rounded-[12px] object-contain shadow-[0_16px_48px_rgba(0,0,0,0.55)]"
+        />
+        <p className="mt-7 text-[28px] leading-tight font-bold text-white sm:text-[32px]">
+          Painel de Cobrança
+        </p>
+        <p
+          className="mt-2 max-w-[440px] text-[16px] leading-relaxed"
+          style={{ color: C.dim }}
+        >
+          Toque em Iniciar para abrir o painel completo, em tela cheia no
+          seu computador.
+        </p>
+        <button
+          type="button"
+          onClick={onStart}
+          autoFocus
+          aria-label="Iniciar Painel — abrir o painel completo em tela cheia"
+          className="mt-9 inline-flex min-h-[64px] w-full max-w-[440px] items-center justify-center gap-3 rounded-[14px] bg-[#5865f2] px-8 py-4 text-[22px] font-bold text-white shadow-[0_10px_32px_rgba(88,101,242,0.55)] transition hover:bg-[#4752c4] focus:outline-none focus-visible:ring-4 focus-visible:ring-[#5865f2]/50 active:scale-[0.99]"
+        >
+          <Play className="h-7 w-7 fill-white" aria-hidden />
+          Iniciar Painel
+        </button>
+        <p
+          className="mt-5 inline-flex items-center gap-1.5 text-[13px]"
+          style={{ color: C.muted }}
+        >
+          <Maximize className="h-4 w-4" aria-hidden />
+          Abre em tela cheia — todas as funções do painel, sem tirar nada.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Members sidebar — same grouping as the Community members list
 // ---------------------------------------------------------------------------
 
@@ -426,6 +490,21 @@ export function App() {
     () => typeof window !== "undefined" && window.innerWidth >= 1280,
   );
   const [showSidebarMobile, setShowSidebarMobile] = useState(false);
+  // Desktop start screen ("Iniciar"): only on computer widths (>= lg,
+  // 1024px — the same breakpoint where the panel shows its full desktop
+  // layout). Phones/tablets keep opening straight into the panel.
+  const [isDesktop, setIsDesktop] = useState<boolean>(
+    () =>
+      typeof window !== "undefined" && window.innerWidth >= 1024,
+  );
+  const [desktopStarted, setDesktopStarted] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onResize = () => setIsDesktop(window.innerWidth >= 1024);
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
   const [serverMenu, setServerMenu] = useState(false);
   const [collapsedCats, setCollapsedCats] = useState<Set<string>>(new Set());
   const [sidebarSearch, setSidebarSearch] = useState("");
@@ -454,6 +533,7 @@ export function App() {
       storeToken("");
       setToken("");
       setPage("inicio");
+      setDesktopStarted(false);
       void queryClient.invalidateQueries();
     },
   });
@@ -463,6 +543,35 @@ export function App() {
     setToken(newToken);
     void queryClient.invalidateQueries();
   };
+
+  const handleStartDesktop = () => {
+    // Ask for fullscreen inside the tap gesture (browsers only allow it
+    // there). If the browser/iframe refuses, the panel still opens
+    // normally — fullscreen is a bonus, never a blocker.
+    try {
+      const el = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void> | void;
+      };
+      if (!document.fullscreenElement) {
+        if (typeof el.requestFullscreen === "function") {
+          void el.requestFullscreen().catch(() => undefined);
+        } else if (typeof el.webkitRequestFullscreen === "function") {
+          void el.webkitRequestFullscreen();
+        }
+      }
+    } catch {
+      // Fullscreen unavailable in this context — open the panel anyway.
+    }
+    setDesktopStarted(true);
+  };
+
+  // Computer only: the desktop start screen is the FIRST screen on open.
+  // One tap on "Iniciar Painel" requests fullscreen and lets the normal
+  // flow continue (login if needed, then the full panel). On phones this
+  // branch never renders — the panel opens directly, as before.
+  if (isDesktop && !desktopStarted) {
+    return <DesktopStartScreen onStart={handleStartDesktop} />;
+  }
 
   if (authState.isPending) {
     return (

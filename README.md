@@ -2,6 +2,10 @@
 
 Painel de cobrança da SOCIAL PRIME BR: clientes, cobranças, pagamentos, comprovantes, PC Gamer, Comunidade estilo Discord, bot e assistente.
 
+## Instart Start Part
+
+No computador, o aplicativo abre primeiro na tela de início, com a logo SOCIAL PRIME BR e o botão grande "Iniciar Painel". Um toque abre o painel principal completo, em tela cheia. No celular, abre direto, sem tela de início.
+
 ## O que vai neste repositório
 
 Somente o código-fonte do painel (cliente, servidor e migrações do banco).
