@@ -224,11 +224,13 @@ const SETTING_DEFAULTS: Record<string, string> = {
   bot_antispam_mentions: "1",
   bot_antispam_flood: "1",
   bot_antispam_repeat: "1",
-  // Community tags (Configurações da Comunidade): the "Equipe" tag is the
-  // only hand-managed one — a comma-separated list of client ids the owner
-  // marked as staff. Every other tag (DONO, BOT, Em dia, Vence em breve,
-  // Atrasados) is automatic, derived from the panel's real data.
+  // Community tags (Configurações da Comunidade): the "Equipe" and
+  // "Subdono" tags are hand-managed — comma-separated lists of client ids
+  // the owner marked by hand (staff / sub-owner). Every other tag (DONO,
+  // BOT, Em dia, Vence em breve, Atrasados) is automatic, derived from
+  // the panel's real data.
   community_staff: "",
+  community_subdono: "",
 };
 
 const DEFAULT_PLANS: { name: string; priceCents: number; periodDays: number }[] = [
@@ -1065,7 +1067,10 @@ async function logBotEvent(
 // The tags Valter sees in the Community (Discord part of the panel):
 //  - DONO: Valter himself, the server owner (fixed).
 //  - BOT: SOCIAL PRIME BR, the panel's bot (fixed).
-//  - Equipe: clients the owner marked as staff by hand — the only managed
+//  - Subdono: clients the owner marked as sub-owner by hand — a managed
+//    tag; the ids live in the `community_subdono` setting. Aislan holds
+//    it (migration 0018).
+//  - Equipe: clients the owner marked as staff by hand — a managed
 //    tag; the ids live in the `community_staff` setting.
 //  - Em dia / Vence em breve / Atrasados: automatic, from each client's
 //    real subscription status (the same status listClients computes).
@@ -1097,6 +1102,7 @@ const communityTagsOut = z.object({
       status: z.enum(["em_dia", "proximo", "atrasado"]),
       tagStatus: z.enum(["aguardando_pagamento", "liberada"]),
       staff: z.boolean(),
+      subdono: z.boolean(),
     }),
   ),
 });
@@ -1116,6 +1122,7 @@ async function loadCommunityTags(
   const dueSoonDays = Number(map.due_soon_days ?? "5") || 5;
   const today = todayStr();
   const staffIds = new Set(parseStaffIds(map.community_staff ?? ""));
+  const subdonoIds = new Set(parseStaffIds(map.community_subdono ?? ""));
   const rows = await db.select().from(schema.clients);
   const outs = rows
     .map((r) => toClientOut(r, today, dueSoonDays))
@@ -1152,10 +1159,19 @@ async function loadCommunityTags(
         ],
       },
       {
+        id: "subdono",
+        label: "Subdono",
+        description:
+          "Subdono do Clube SOCIAL PRIME — o braço direito do dono, logo abaixo do DONO. Tag colocada à mão pelo dono: adicione ou remova quem você quiser aqui embaixo. O Aislan tem esta tag.",
+        color: "#a855f7",
+        managed: true,
+        members: outs.filter((c) => subdonoIds.has(c.id)).map(member),
+      },
+      {
         id: "equipe",
         label: "Equipe",
         description:
-          "Clientes que você marcou como equipe do Clube SOCIAL PRIME. É a única tag colocada à mão: adicione ou remova quem você quiser aqui embaixo.",
+          "Clientes que você marcou como equipe do Clube SOCIAL PRIME. Tag colocada à mão: adicione ou remova quem você quiser aqui embaixo.",
         color: "#00a8ff",
         managed: true,
         members: outs.filter((c) => staffIds.has(c.id)).map(member),
@@ -1212,6 +1228,7 @@ async function loadCommunityTags(
       status: c.status,
       tagStatus: c.tagStatus,
       staff: staffIds.has(c.id),
+      subdono: subdonoIds.has(c.id),
     })),
   };
 }
@@ -4076,7 +4093,7 @@ export const Actions = {
 
   getCommunityTags: defineAction({
     description:
-      "Returns the Community tags for the Configurações da Comunidade screen: every tag (DONO, BOT, Equipe, Em dia, Vence em breve, Atrasados, Aguardando pagamento, Tag liberada) with its description, color and the full list of who has it. DONO is Valter, BOT is the SOCIAL PRIME BR bot, Equipe is the clients the owner marked as staff, the status tags come from each client's real subscription status, and Aguardando pagamento / Tag liberada come from each client's profile tag status (aguardando since registration until the payment is confirmed, then liberada). Also returns every client with a staff flag and its tagStatus so the owner can manage the Equipe tag.",
+      "Returns the Community tags for the Configurações da Comunidade screen: every tag (DONO, BOT, Subdono, Equipe, Em dia, Vence em breve, Atrasados, Aguardando pagamento, Tag liberada) with its description, color and the full list of who has it. DONO is Valter, BOT is the SOCIAL PRIME BR bot, Subdono is the client the owner marked as sub-owner (Aislan), Equipe is the clients the owner marked as staff, the status tags come from each client's real subscription status, and Aguardando pagamento / Tag liberada come from each client's profile tag status (aguardando since registration until the payment is confirmed, then liberada). Also returns every client with staff/subdono flags and its tagStatus so the owner can manage the Equipe and Subdono tags.",
     request: z.object({ token: tokenArg }),
     response: communityTagsOut,
     async handler(ctx, args) {
@@ -4087,7 +4104,7 @@ export const Actions = {
 
   setClientStaff: defineAction({
     description:
-      "Adds or removes the Equipe tag of one client in the Community (Configurações da Comunidade → Tags). Only the Equipe tag is hand-managed; the status tags (Em dia, Vence em breve, Atrasados) follow the client's subscription automatically. Returns the updated tags state.",
+      "Adds or removes the Equipe tag of one client in the Community (Configurações da Comunidade → Tags). The Equipe and Subdono tags are hand-managed; the status tags (Em dia, Vence em breve, Atrasados) follow the client's subscription automatically. Returns the updated tags state.",
     request: z.object({
       token: tokenArg,
       clientId: z.number().int().positive(),
@@ -4110,6 +4127,38 @@ export const Actions = {
       await setSetting(
         ctx,
         "community_staff",
+        [...ids].sort((a, b) => a - b).join(","),
+      );
+      ctx.invalidateQueries();
+      return await loadCommunityTags(ctx);
+    },
+  }),
+
+  setClientSubdono: defineAction({
+    description:
+      "Adds or removes the Subdono tag of one client in the Community (Configurações da Comunidade → Tags). Subdono is the sub-owner tag, hand-managed by the owner like Equipe; Aislan holds it. Returns the updated tags state.",
+    request: z.object({
+      token: tokenArg,
+      clientId: z.number().int().positive(),
+      subdono: z.boolean(),
+    }),
+    response: communityTagsOut,
+    async handler(ctx, args) {
+      requireAuth(args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.clients)
+        .where(eq(schema.clients.id, args.clientId))
+        .limit(1);
+      if (!rows[0]) throw new Error("Cliente não encontrado.");
+      const map = await getSettingMap(ctx);
+      const ids = new Set(parseStaffIds(map.community_subdono ?? ""));
+      if (args.subdono) ids.add(args.clientId);
+      else ids.delete(args.clientId);
+      await setSetting(
+        ctx,
+        "community_subdono",
         [...ids].sort((a, b) => a - b).join(","),
       );
       ctx.invalidateQueries();

@@ -9,6 +9,7 @@ CalendarClock,
 Check,
 Clock3,
 Copy,
+Crown,
 Download,
 FileText,
 Gamepad2,
@@ -73,6 +74,26 @@ export function BotTag({ className = "" }: { className?: string }) {
       title="Bot — SOCIAL PRIME BR"
     >
       <Bot className="h-3.5 w-3.5" aria-hidden /> BOT
+    </span>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// SUBDONO tag — Discord-style badge for the sub-owner of the Clube
+// SOCIAL PRIME (Valter's request: Aislan is Subdono). Violet with a
+// crown, right below the gold DONO in hierarchy. Shown next to his name
+// in the Community members list, the panel members sidebar and in
+// Configurações da Comunidade → Tags.
+// ---------------------------------------------------------------------------
+
+export function SubdonoTag({ className = "" }: { className?: string }) {
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1 rounded-[5px] border border-[#d8b4fe] bg-[#a855f7] px-2 py-[3px] align-middle text-[11px] leading-none font-extrabold tracking-[0.05em] whitespace-nowrap text-white uppercase shadow-[0_0_0_1px_rgba(0,0,0,0.35),0_2px_8px_rgba(168,85,247,0.55)] ${className}`}
+      aria-label="Subdono do servidor"
+      title="Subdono do servidor"
+    >
+      <Crown className="h-3.5 w-3.5" aria-hidden /> Subdono
     </span>
   );
 }

@@ -37,13 +37,12 @@ import {
   Settings,
   UserPlus,
   Users,
-  Wand2,
   X,
 } from "lucide-react";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api } from "./api";
-import { BotTag, FieldError, PrimaryButton, SendPixModal } from "./components";
+import { BotTag, FieldError, PrimaryButton, SendPixModal, SubdonoTag } from "./components";
 import { getStoredToken, storeToken, type Page } from "./lib";
 import { Assistant } from "./Assistant";
 import { CommunityPage } from "./community";
@@ -374,6 +373,7 @@ function MemberRow({
   color,
   isLogo,
   isBot,
+  isSubdono,
   offline,
   onClick,
 }: {
@@ -382,6 +382,7 @@ function MemberRow({
   color?: string;
   isLogo?: boolean;
   isBot?: boolean;
+  isSubdono?: boolean;
   offline?: boolean;
   onClick: () => void;
 }) {
@@ -406,9 +407,10 @@ function MemberRow({
         />
       </span>
       <span className="min-w-0 flex-1 leading-tight">
-        <span className="flex items-center gap-1.5 text-[15px] font-medium" style={{ color: color ?? C.text }}>
+        <span className="flex flex-wrap items-center gap-1.5 text-[15px] font-medium" style={{ color: color ?? C.text }}>
           <span className="truncate">{name}</span>
           {isBot && <BotTag />}
+          {isSubdono && <SubdonoTag />}
         </span>
         {subtitle && (
           <span className="block truncate text-xs" style={{ color: C.muted }}>
@@ -432,9 +434,17 @@ function MembersSidebar({
     queryFn: () =>
       api.listClients({ token, search: "", status: "todos", sort: "nome" }),
   });
+  const tagsQuery = useQuery({
+    queryKey: ["communityTags", token],
+    queryFn: () => api.getCommunityTags({ token }),
+  });
+  const subdonoIds = new Set(
+    (tagsQuery.data?.clients ?? []).filter((c) => c.subdono).map((c) => c.id),
+  );
   const list = clients.data?.clients ?? [];
-  const online = list.filter((c) => c.status !== "atrasado");
-  const offline = list.filter((c) => c.status === "atrasado");
+  const subdono = list.filter((c) => subdonoIds.has(c.id));
+  const online = list.filter((c) => !subdonoIds.has(c.id) && c.status !== "atrasado");
+  const offline = list.filter((c) => !subdonoIds.has(c.id) && c.status === "atrasado");
   const toClients = () => go("clientes");
 
   return (
@@ -447,6 +457,16 @@ function MembersSidebar({
         Bot — 1
       </p>
       <MemberRow name="SOCIAL PRIME BR" subtitle="Assistente do painel" color="#949cf7" isLogo isBot onClick={toClients} />
+      {subdono.length > 0 && (
+        <>
+          <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: "#c084fc" }}>
+            Subdono — {subdono.length}
+          </p>
+          {subdono.map((c) => (
+            <MemberRow key={c.id} name={c.name} subtitle={`Subdono · ${c.planName || "Assinatura"} · ${c.tagStatus === "liberada" ? "Tag liberada" : "Aguardando pagamento"}`} color="#c084fc" isSubdono onClick={toClients} />
+          ))}
+        </>
+      )}
       <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>
         Em dia — {online.length}
       </p>
@@ -514,16 +534,11 @@ export function App() {
     queryFn: () => api.getAuthState({ token }),
   });
 
-  // Data for the "Andamento da configuração" card in the sidebar — the
-  // same shared queries the Dashboard and Configurações pages use.
+  // Shared dashboard query — feeds the #cobranças pending-charge badge
+  // in the sidebar and the server rail.
   const dashboardQ = useQuery({
     queryKey: ["dashboard", token],
     queryFn: () => api.getDashboard({ token }),
-    enabled: authState.data?.authenticated === true,
-  });
-  const settingsQ = useQuery({
-    queryKey: ["settings", token],
-    queryFn: () => api.getSettings({ token }),
     enabled: authState.data?.authenticated === true,
   });
 
@@ -621,31 +636,6 @@ export function App() {
 
   const meta = NAV_BY_ID[page];
   const isCommunity = page === "comunidade";
-
-  // "Andamento da configuração" — 4 real steps of the panel setup, read
-  // from the panel's own data (password exists because Valter is logged
-  // in; Pix key from Configurações; clients/payments from the dashboard).
-  const setupSteps: { label: string; done: boolean; page: Page }[] = [
-    { label: "Crie a senha de acesso", done: true, page: "configuracoes" },
-    {
-      label: "Cadastre a chave Pix",
-      done: (settingsQ.data?.pixKey ?? "").trim().length > 0,
-      page: "configuracoes",
-    },
-    {
-      label: "Cadastre o primeiro cliente",
-      done: (dashboardQ.data?.totalClients ?? 0) > 0,
-      page: "clientes",
-    },
-    {
-      label: "Registre o primeiro pagamento",
-      done: (dashboardQ.data?.recentPayments.length ?? 0) > 0,
-      page: "pagamentos",
-    },
-  ];
-  const setupDone = setupSteps.filter((s) => s.done).length;
-  const setupNext = setupSteps.find((s) => !s.done);
-  const setupPct = setupDone / setupSteps.length;
 
   const toggleCat = (label: string) =>
     setCollapsedCats((prev) => {
@@ -773,48 +763,6 @@ export function App() {
           className="grid h-11 w-11 shrink-0 place-items-center rounded-[10px] bg-[#2c2c55] text-[#e9e9f6] transition hover:bg-[#3a3a68] hover:text-white"
         >
           <CalendarDays className="h-5 w-5" aria-hidden />
-        </button>
-      </div>
-
-      {/* Andamento da configuração — real setup progress of the panel */}
-      <div className="shrink-0 px-3 pt-3">
-        <button
-          type="button"
-          onClick={() => go(setupNext?.page ?? "configuracoes")}
-          aria-label={
-            setupNext
-              ? `Andamento da configuração — passo ${setupDone + 1} de ${setupSteps.length}: ${setupNext.label}`
-              : "Andamento da configuração — configuração completa"
-          }
-          className="flex w-full items-center gap-3 rounded-[12px] bg-[#2c2c55] px-4 py-3.5 text-left transition hover:bg-[#34345f]"
-        >
-          <Wand2 className="h-6 w-6 shrink-0 text-white" aria-hidden />
-          <span className="min-w-0 flex-1 leading-snug">
-            <span className="block text-[16px] font-semibold text-white">
-              Andamento da configuração
-            </span>
-            <span className="block text-[13px]" style={{ color: C.dim }}>
-              {setupNext
-                ? `Passo ${setupDone + 1} de ${setupSteps.length}: ${setupNext.label}`
-                : "Configuração completa — tudo pronto!"}
-            </span>
-          </span>
-          <span className="relative grid h-11 w-11 shrink-0 place-items-center" aria-hidden>
-            <svg viewBox="0 0 36 36" className="h-11 w-11 -rotate-90">
-              <circle cx="18" cy="18" r="15.5" fill="none" stroke="#45457a" strokeWidth="3.5" />
-              <circle
-                cx="18"
-                cy="18"
-                r="15.5"
-                fill="none"
-                stroke="#5865f2"
-                strokeWidth="3.5"
-                strokeLinecap="round"
-                strokeDasharray={`${setupPct * 97.4} 97.4`}
-              />
-            </svg>
-          </span>
-          <ChevronRight className="h-5 w-5 shrink-0" style={{ color: C.dim }} aria-hidden />
         </button>
       </div>
 
@@ -1170,14 +1118,22 @@ export function App() {
         </div>
       )}
 
-      {/* Channels drawer (mobile/tablet) */}
+      {/* Channels drawer (mobile/tablet) — slides in from the left edge
+          OVER the server rail instead of starting after it, so the panel
+          itself is the only covered strip: 300px at most (85vw on very
+          narrow phones), with the rest of the screen left as a visible,
+          tappable backdrop over the main content. Inside, the wider
+          panel keeps every label on one readable line — nothing cramped
+          and no card floating over the content. */}
       {!isCommunity && showSidebarMobile && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div className="w-[72px] shrink-0" aria-hidden />
-          <div className="w-60 max-w-[78vw] shrink-0 shadow-[12px_0_32px_rgba(0,0,0,0.5)]">
+          <div
+            className="w-[300px] max-w-[85vw] shrink-0 shadow-[12px_0_32px_rgba(0,0,0,0.5)]"
+            style={{ background: C.sidebar }}
+          >
             {channelSidebar}
           </div>
-          <button type="button" onClick={() => setShowSidebarMobile(false)} aria-label="Fechar canais" className="flex-1 bg-black/60" />
+          <button type="button" onClick={() => setShowSidebarMobile(false)} aria-label="Fechar canais" className="min-w-10 flex-1 bg-black/60" />
         </div>
       )}
 

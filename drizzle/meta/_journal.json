@@ -120,6 +120,13 @@
       "when": 1796612094416,
       "tag": "0017_add_client_tag_status_aguardando_pagamento_liberada",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1796615246428,
+      "tag": "0018_add_subdono_tag_for_aislan",
+      "breakpoints": true
     }
   ]
 }

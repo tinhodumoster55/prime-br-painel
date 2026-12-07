@@ -39,7 +39,7 @@ X,
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api } from "./api";
-import { BotTag, FieldError } from "./components";
+import { BotTag, FieldError, SubdonoTag } from "./components";
 import { VoiceChannelList } from "./voice";
 import type { CommunityChannel, CommunityMessage } from "./lib";
 import logoUrl from "./assets/logo-social-prime-br.jpg";
@@ -175,7 +175,7 @@ export function OwnerTag({ className = "" }: { className?: string }) {
   );
 }
 
-function MemberRow({ name, status, isLogo, isBot, color, subtitle, onSelect }: { name: string; status: "online" | "idle" | "dnd" | "offline"; isLogo?: boolean; isBot?: boolean; color?: string; subtitle?: string; onSelect?: (name: string) => void }) {
+function MemberRow({ name, status, isLogo, isBot, isSubdono, color, subtitle, onSelect }: { name: string; status: "online" | "idle" | "dnd" | "offline"; isLogo?: boolean; isBot?: boolean; isSubdono?: boolean; color?: string; subtitle?: string; onSelect?: (name: string) => void }) {
   const dot = status === "online" ? C.green : status === "idle" ? "#f0b232" : status === "dnd" ? "#f23f43" : "#8a8ab0";
   return (
     <button type="button" onClick={() => onSelect?.(name)} aria-label={`Mencionar ${name} na mensagem`} className="group flex w-full cursor-pointer items-center gap-3 rounded-[4px] px-2 py-[5px] text-left hover:bg-[#2c2c55]">
@@ -188,9 +188,10 @@ function MemberRow({ name, status, isLogo, isBot, color, subtitle, onSelect }: {
         <span className="absolute -right-0.5 -bottom-0.5 h-[14px] w-[14px] rounded-full border-[3px]" style={{ background: dot, borderColor: C.sidebar }} />
       </div>
       <div className="min-w-0 flex-1 leading-tight">
-        <p className="flex items-center gap-1.5 text-[15px] font-medium" style={{ color: color ?? C.text }}>
+        <p className="flex flex-wrap items-center gap-1.5 text-[15px] font-medium" style={{ color: color ?? C.text }}>
           <span className="truncate">{name}</span>
           {isBot && <BotTag />}
+          {isSubdono && <SubdonoTag />}
         </p>
         {subtitle && <p className="truncate text-xs" style={{ color: C.muted }}>{subtitle}</p>}
       </div>
@@ -211,10 +212,14 @@ function MembersPanel({ token, onSelectMember }: { token: string; onSelectMember
   const staffIds = new Set(
     (tagsQuery.data?.clients ?? []).filter((c) => c.staff).map((c) => c.id),
   );
+  const subdonoIds = new Set(
+    (tagsQuery.data?.clients ?? []).filter((c) => c.subdono).map((c) => c.id),
+  );
   const list = clients.data?.clients ?? [];
-  const staff = list.filter((c) => staffIds.has(c.id));
-  const online = list.filter((c) => !staffIds.has(c.id) && c.status !== "atrasado");
-  const offline = list.filter((c) => !staffIds.has(c.id) && c.status === "atrasado");
+  const subdono = list.filter((c) => subdonoIds.has(c.id));
+  const staff = list.filter((c) => staffIds.has(c.id) && !subdonoIds.has(c.id));
+  const online = list.filter((c) => !staffIds.has(c.id) && !subdonoIds.has(c.id) && c.status !== "atrasado");
+  const offline = list.filter((c) => !staffIds.has(c.id) && !subdonoIds.has(c.id) && c.status === "atrasado");
   const memberSubtitle = (c: (typeof list)[number]) =>
     `${c.planName || "Assinatura"} · ${c.tagStatus === "liberada" ? "Tag liberada" : "Aguardando pagamento"}`;
   return (
@@ -223,6 +228,12 @@ function MembersPanel({ token, onSelectMember }: { token: string; onSelectMember
       <MemberRow name="Valter" status="online" isLogo color="#f0b232" subtitle="SOCIAL PRIME BR 👑" onSelect={onSelectMember} />
       <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>Bot — 1</p>
       <MemberRow name="SOCIAL PRIME BR" status="online" isLogo isBot color={C.accent} subtitle="Assistente do painel" onSelect={onSelectMember} />
+      {subdono.length > 0 && (
+        <>
+          <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: "#c084fc" }}>Subdono — {subdono.length}</p>
+          {subdono.map((c) => <MemberRow key={c.id} name={c.name} status="online" isSubdono color="#c084fc" subtitle={`Subdono · ${memberSubtitle(c)}`} onSelect={onSelectMember} />)}
+        </>
+      )}
       {staff.length > 0 && (
         <>
           <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>Equipe — {staff.length}</p>
@@ -339,8 +350,9 @@ function MessageGroup({
 // ---------------------------------------------------------------------------
 // Configurações da Comunidade — Tags
 // Discord-style server settings screen: every tag of the server (DONO, BOT,
-// Equipe, Em dia, Vence em breve, Atrasados) with who has it. Only Equipe
-// is managed by hand (add/remove clients); the rest are automatic.
+// Subdono, Equipe, Em dia, Vence em breve, Atrasados) with who has it.
+// Subdono and Equipe are managed by hand (add/remove clients); the rest
+// are automatic.
 // ---------------------------------------------------------------------------
 function TagChip({ label, color }: { label: string; color: string }) {
   return (
@@ -375,10 +387,31 @@ function CommunitySettings({ token, onClose }: { token: string; onClose: () => v
     onError: (e) => setError(e instanceof Error ? e.message : "Não foi possível salvar a tag."),
   });
 
+  const setSubdono = useMutation({
+    mutationFn: async (v: { clientId: number; subdono: boolean }) =>
+      await api.setClientSubdono({ token, clientId: v.clientId, subdono: v.subdono }),
+    onSuccess: (data) => {
+      queryClient.setQueryData(["communityTags", token], data);
+      setError(null);
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "Não foi possível salvar a tag."),
+  });
+
   const data = tagsQuery.data;
-  const nonStaff = (data?.clients ?? []).filter((c) => !c.staff);
   const statusLabel = (s: string) =>
     s === "em_dia" ? "Em dia" : s === "proximo" ? "Vence em breve" : "Atrasado";
+  // Candidates + handlers per managed tag (Equipe / Subdono)
+  const candidatesFor = (tagId: string) =>
+    (data?.clients ?? []).filter((c) => (tagId === "subdono" ? !c.subdono : !c.staff));
+  const managedPending = setStaff.isPending || setSubdono.isPending;
+  const removeManaged = (tagId: string, clientId: number) => {
+    if (tagId === "subdono") setSubdono.mutate({ clientId, subdono: false });
+    else setStaff.mutate({ clientId, staff: false });
+  };
+  const addManaged = (tagId: string, clientId: number) => {
+    if (tagId === "subdono") setSubdono.mutate({ clientId, subdono: true });
+    else setStaff.mutate({ clientId, staff: true });
+  };
 
   return (
     <div className="absolute inset-0 z-[70] flex" style={{ background: C.chat }} role="dialog" aria-label="Configurações da Comunidade">
@@ -392,7 +425,7 @@ function CommunitySettings({ token, onClose }: { token: string; onClose: () => v
             <Tag className="h-4.5 w-4.5" style={{ color: C.dim }} aria-hidden /> Tags
           </p>
           <p className="px-2 pt-3 text-xs leading-relaxed" style={{ color: C.muted }}>
-            As tags mostram quem é quem no servidor. A tag Equipe você coloca à mão; as outras o painel atualiza sozinho.
+            As tags mostram quem é quem no servidor. As tags Subdono e Equipe você coloca à mão; as outras o painel atualiza sozinho.
           </p>
         </div>
       </div>
@@ -406,7 +439,7 @@ function CommunitySettings({ token, onClose }: { token: string; onClose: () => v
                 <Tag className="h-5.5 w-5.5 shrink-0" style={{ color: C.accent }} aria-hidden /> Tags da Comunidade
               </h2>
               <p className="mt-1 text-sm" style={{ color: C.dim }}>
-                Veja quem tem cada tag no Clube SOCIAL PRIME e gerencie a tag <strong className="text-white">Equipe</strong> — as tags de status (Em dia, Vence em breve, Atrasados) seguem o vencimento de cada cliente automaticamente, e a tag do perfil nasce como <strong className="text-white">Aguardando pagamento</strong> no cadastro e só vira <strong className="text-white">Tag liberada</strong> quando o pagamento é confirmado.
+                Veja quem tem cada tag no Clube SOCIAL PRIME e gerencie as tags <strong className="text-white">Subdono</strong> e <strong className="text-white">Equipe</strong> — as tags de status (Em dia, Vence em breve, Atrasados) seguem o vencimento de cada cliente automaticamente, e a tag do perfil nasce como <strong className="text-white">Aguardando pagamento</strong> no cadastro e só vira <strong className="text-white">Tag liberada</strong> quando o pagamento é confirmado.
               </p>
               <p className="mt-2 text-[11px] font-bold tracking-[0.02em] uppercase md:hidden" style={{ color: C.muted }}>
                 Configurações da Comunidade
@@ -465,7 +498,7 @@ function CommunitySettings({ token, onClose }: { token: string; onClose: () => v
 
                   {tag.members.length === 0 ? (
                     <p className="mt-3 text-[13px]" style={{ color: C.muted }}>
-                      {tag.managed ? "Ninguém na Equipe ainda — adicione um cliente aqui embaixo." : "Ninguém com esta tag no momento."}
+                      {tag.managed ? `Ninguém com a tag ${tag.label} ainda — adicione um cliente aqui embaixo.` : "Ninguém com esta tag no momento."}
                     </p>
                   ) : (
                     <ul className="mt-3 grid gap-1">
@@ -477,18 +510,19 @@ function CommunitySettings({ token, onClose }: { token: string; onClose: () => v
                             <img src={logoUrl} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover" />
                           )}
                           <span className="min-w-0 flex-1 leading-tight">
-                            <span className="flex items-center gap-1.5 text-[15px] font-medium" style={{ color: m.kind === "dono" ? "#f0b232" : m.kind === "bot" ? C.accent : C.text }}>
+                            <span className="flex flex-wrap items-center gap-1.5 text-[15px] font-medium" style={{ color: m.kind === "dono" ? "#f0b232" : m.kind === "bot" ? C.accent : tag.id === "subdono" ? "#c084fc" : C.text }}>
                               <span className="truncate">{m.name}</span>
                               {m.kind === "bot" && <BotTag />}
+                              {tag.id === "subdono" && m.kind === "cliente" && <SubdonoTag />}
                             </span>
                             <span className="block truncate text-xs" style={{ color: C.muted }}>{m.subtitle}</span>
                           </span>
                           {tag.managed && m.clientId !== null && (
                             <button
                               type="button"
-                              onClick={() => setStaff.mutate({ clientId: m.clientId as number, staff: false })}
-                              disabled={setStaff.isPending}
-                              aria-label={`Remover ${m.name} da Equipe`}
+                              onClick={() => removeManaged(tag.id, m.clientId as number)}
+                              disabled={managedPending}
+                              aria-label={`Remover ${m.name} da tag ${tag.label}`}
                               className="flex shrink-0 items-center gap-1.5 rounded-[4px] px-2.5 py-1.5 text-[13px] font-medium text-[#ff6b7a] hover:bg-[#f23f43] hover:text-white disabled:opacity-50"
                             >
                               <UserMinus className="h-4 w-4" aria-hidden /> Remover
@@ -499,20 +533,22 @@ function CommunitySettings({ token, onClose }: { token: string; onClose: () => v
                     </ul>
                   )}
 
-                  {tag.managed && (
+                  {tag.managed && (() => {
+                    const candidates = candidatesFor(tag.id);
+                    return (
                     <div className="mt-3 border-t border-[#2e2e5c] pt-3">
                       <p className="text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>
-                        Adicionar à Equipe
+                        Adicionar à tag {tag.label}
                       </p>
-                      {nonStaff.length === 0 ? (
+                      {candidates.length === 0 ? (
                         <p className="mt-2 text-[13px]" style={{ color: C.muted }}>
                           {data.clients.length === 0
                             ? "Nenhum cliente cadastrado ainda. Cadastre clientes na aba Clientes e eles aparecem aqui."
-                            : "Todos os clientes já estão na Equipe."}
+                            : `Todos os clientes já estão com a tag ${tag.label}.`}
                         </p>
                       ) : (
                         <ul className="mt-2 grid gap-1">
-                          {nonStaff.map((c) => (
+                          {candidates.map((c) => (
                             <li key={c.id} className="flex items-center gap-3 rounded-[4px] px-2 py-[5px] hover:bg-[#2c2c55]">
                               <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#3a3a68] text-[11px] font-bold text-white">{initials(c.name)}</span>
                               <span className="min-w-0 flex-1 leading-tight">
@@ -523,9 +559,9 @@ function CommunitySettings({ token, onClose }: { token: string; onClose: () => v
                               </span>
                               <button
                                 type="button"
-                                onClick={() => setStaff.mutate({ clientId: c.id, staff: true })}
-                                disabled={setStaff.isPending}
-                                aria-label={`Adicionar ${c.name} à Equipe`}
+                                onClick={() => addManaged(tag.id, c.id)}
+                                disabled={managedPending}
+                                aria-label={`Adicionar ${c.name} à tag ${tag.label}`}
                                 className="flex shrink-0 items-center gap-1.5 rounded-[4px] bg-[#5865f2] px-2.5 py-1.5 text-[13px] font-medium text-white hover:bg-[#4752c4] disabled:opacity-50"
                               >
                                 <UserPlus className="h-4 w-4" aria-hidden /> Adicionar
@@ -535,7 +571,8 @@ function CommunitySettings({ token, onClose }: { token: string; onClose: () => v
                         </ul>
                       )}
                     </div>
-                  )}
+                    );
+                  })()}
                 </section>
               ))}
             </div>
