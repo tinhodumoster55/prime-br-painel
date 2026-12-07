@@ -217,20 +217,32 @@ const SETTING_DEFAULTS: Record<string, string> = {
   bot_enabled: "1",
   bot_auto_reply: "1",
   bot_moderation: "1",
+  bot_profanity_alert: "1",
   bot_welcome: "1",
+  // Textos editáveis das respostas automáticas (Painel do Bot): vazio =
+  // texto automático montado dos dados reais do painel (planos, Pix,
+  // suporte e horários). Quando o dono escreve um texto, ele vira a
+  // resposta — com os códigos {planos}, {chave_pix}, {titular},
+  // {banco}, {horario} e {whatsapp} trocados pelos dados reais na hora
+  // de responder. Vale para a Comunidade E para o chat (cérebro único).
+  bot_reply_plans: "",
+  bot_reply_pix: "",
+  bot_reply_support: "",
+  bot_reply_hours: "",
   // Anti-spam protections (Comunidade): each one switchable on the Bot
   // page, all ON by default. A blocked message is never saved.
   bot_antispam_links: "1",
   bot_antispam_mentions: "1",
   bot_antispam_flood: "1",
   bot_antispam_repeat: "1",
-  // Community tags (Configurações da Comunidade): the "Equipe" and
-  // "Subdono" tags are hand-managed — comma-separated lists of client ids
-  // the owner marked by hand (staff / sub-owner). Every other tag (DONO,
-  // BOT, Em dia, Vence em breve, Atrasados) is automatic, derived from
-  // the panel's real data.
+  // Community tags (Configurações da Comunidade): the "Equipe",
+  // "Subdono" and "Distribuidor" tags are hand-managed — comma-separated
+  // lists of client ids the owner marked by hand (staff / sub-owner /
+  // distributor). Every other tag (DONO, BOT, Em dia, Vence em breve,
+  // Atrasados) is automatic, derived from the panel's real data.
   community_staff: "",
   community_subdono: "",
+  community_distribuidor: "",
 };
 
 const DEFAULT_PLANS: { name: string; priceCents: number; periodDays: number }[] = [
@@ -993,11 +1005,22 @@ const botStateOut = z.object({
   enabled: z.boolean(),
   autoReply: z.boolean(),
   moderation: z.boolean(),
+  profanityAlert: z.boolean(),
   welcome: z.boolean(),
   antiSpamLinks: z.boolean(),
   antiSpamMentions: z.boolean(),
   antiSpamFlood: z.boolean(),
   antiSpamRepeat: z.boolean(),
+  // Textos editáveis das respostas automáticas ("" = texto automático
+  // dos dados reais) + a prévia do que ela realmente responde hoje.
+  replyPlans: z.string(),
+  replyPix: z.string(),
+  replySupport: z.string(),
+  replyHours: z.string(),
+  effectivePlans: z.string().nullable(),
+  effectivePix: z.string(),
+  effectiveSupport: z.string(),
+  effectiveHours: z.string(),
   totalEvents: z.number(),
   totalReplies: z.number(),
   totalModerations: z.number(),
@@ -1011,6 +1034,7 @@ type BotSwitches = {
   enabled: boolean;
   autoReply: boolean;
   moderation: boolean;
+  profanityAlert: boolean;
   welcome: boolean;
   antiSpamLinks: boolean;
   antiSpamMentions: boolean;
@@ -1024,6 +1048,7 @@ function botSwitchesFrom(map: Record<string, string>): BotSwitches {
     enabled: on("bot_enabled"),
     autoReply: on("bot_auto_reply"),
     moderation: on("bot_moderation"),
+    profanityAlert: on("bot_profanity_alert"),
     welcome: on("bot_welcome"),
     antiSpamLinks: on("bot_antispam_links"),
     antiSpamMentions: on("bot_antispam_mentions"),
@@ -1044,13 +1069,23 @@ async function loadBotState(
     .orderBy(desc(schema.botEvents.createdAt), desc(schema.botEvents.id));
   return {
     ...switches,
+    replyPlans: map.bot_reply_plans ?? "",
+    replyPix: map.bot_reply_pix ?? "",
+    replySupport: map.bot_reply_support ?? "",
+    replyHours: map.bot_reply_hours ?? "",
+    effectivePlans: await brainPlansText(ctx, map),
+    effectivePix: brainPixText(map),
+    effectiveSupport: brainSupportText(map),
+    effectiveHours: brainHoursText(map),
     totalEvents: rows.length,
     totalReplies: rows.filter((r) => r.kind === "resposta").length,
     totalModerations: rows.filter((r) => r.kind === "moderacao").length,
     totalWelcomes: rows.filter((r) => r.kind === "boas_vindas").length,
     totalAntiSpam: rows.filter((r) => r.kind === "antispam").length,
     totalAssistant: rows.filter((r) => r.kind === "assistente").length,
-    events: rows.slice(0, 60).map(toBotEventOut),
+    // Histórico completo (Comunidade + chat juntos): as 200 ações mais
+    // recentes do sistema, do mais novo para o mais antigo.
+    events: rows.slice(0, 200).map(toBotEventOut),
   };
 }
 
@@ -1080,6 +1115,8 @@ async function logBotEvent(
 //  - Subdono: clients the owner marked as sub-owner by hand — a managed
 //    tag; the ids live in the `community_subdono` setting. Aislan holds
 //    it (migration 0018).
+//  - Distribuidor: clients the owner marked as distributor by hand — a
+//    managed tag; the ids live in the `community_distribuidor` setting.
 //  - Equipe: clients the owner marked as staff by hand — a managed
 //    tag; the ids live in the `community_staff` setting.
 //  - Em dia / Vence em breve / Atrasados: automatic, from each client's
@@ -1113,6 +1150,7 @@ const communityTagsOut = z.object({
       tagStatus: z.enum(["aguardando_pagamento", "liberada"]),
       staff: z.boolean(),
       subdono: z.boolean(),
+      distribuidor: z.boolean(),
     }),
   ),
 });
@@ -1133,6 +1171,9 @@ async function loadCommunityTags(
   const today = todayStr();
   const staffIds = new Set(parseStaffIds(map.community_staff ?? ""));
   const subdonoIds = new Set(parseStaffIds(map.community_subdono ?? ""));
+  const distribuidorIds = new Set(
+    parseStaffIds(map.community_distribuidor ?? ""),
+  );
   const rows = await db.select().from(schema.clients);
   const outs = rows
     .map((r) => toClientOut(r, today, dueSoonDays))
@@ -1176,6 +1217,15 @@ async function loadCommunityTags(
         color: "#a855f7",
         managed: true,
         members: outs.filter((c) => subdonoIds.has(c.id)).map(member),
+      },
+      {
+        id: "distribuidor",
+        label: "DISTRIBUIDOR",
+        description:
+          "Distribuidor do Clube SOCIAL PRIME — quem distribui/revende o serviço. Tag colocada à mão pelo dono: adicione ou remova quem você quiser aqui embaixo.",
+        color: "#0d9488",
+        managed: true,
+        members: outs.filter((c) => distribuidorIds.has(c.id)).map(member),
       },
       {
         id: "equipe",
@@ -1239,6 +1289,7 @@ async function loadCommunityTags(
       tagStatus: c.tagStatus,
       staff: staffIds.has(c.id),
       subdono: subdonoIds.has(c.id),
+      distribuidor: distribuidorIds.has(c.id),
     })),
   };
 }
@@ -1490,16 +1541,48 @@ async function brainActivePlans(
   return planRows.map((p) => ({ name: p.name, priceCents: p.priceCents }));
 }
 
+// Textos editáveis do Painel do Bot: quando o dono salva um texto para
+// um assunto (bot_reply_*), ESSE texto é a resposta — na Comunidade e no
+// chat, porque é o mesmo cérebro. Os códigos entre chaves são trocados
+// pelos dados reais do painel na hora de responder: {planos} (lista de
+// planos ativos com preços), {chave_pix}, {titular}, {banco}, {horario}
+// (horário de atendimento) e {whatsapp} (WhatsApp de suporte). Texto
+// vazio = resposta automática montada dos dados reais, como sempre foi.
+function renderBotReplyTemplate(
+  template: string,
+  map: Record<string, string>,
+  plansTxt: string,
+): string {
+  const vars: Record<string, string> = {
+    planos: plansTxt,
+    chave_pix: map.pix_key ?? "",
+    pix: map.pix_key ?? "",
+    titular: map.pix_holder ?? "Valter A Borges",
+    banco: map.pix_bank ?? "Mercado Pago",
+    horario: map.support_hours ?? "Segunda a sábado, das 9h às 18h",
+    horarios: map.support_hours ?? "Segunda a sábado, das 9h às 18h",
+    whatsapp: (map.support_whatsapp ?? "").trim(),
+  };
+  return template.replace(/\{(\w+)\}/g, (whole, key: string) => {
+    const v = vars[key.toLowerCase()];
+    return v === undefined ? whole : v;
+  });
+}
+
 function brainPixLine(map: Record<string, string>): string {
   return `chave ${map.pix_key ?? ""} (${map.pix_holder ?? "Valter A Borges"} — ${map.pix_bank ?? "Mercado Pago"})`;
 }
 
 function brainSupportText(map: Record<string, string>): string {
+  const custom = (map.bot_reply_support ?? "").trim();
+  if (custom) return renderBotReplyTemplate(custom, map, "");
   const wa = (map.support_whatsapp ?? "").trim();
   return `🛠️ Suporte SOCIAL PRIME BR: nosso atendimento funciona ${map.support_hours ?? "Segunda a sábado, das 9h às 18h"}.${wa ? ` Se precisar falar direto com a equipe, chama no WhatsApp ${wa}.` : ""} Descreve aqui o que está acontecendo que a gente te ajuda!`;
 }
 
 function brainPixText(map: Record<string, string>): string {
+  const custom = (map.bot_reply_pix ?? "").trim();
+  if (custom) return renderBotReplyTemplate(custom, map, "");
   return `💳 Pagamento via Pix — SOCIAL PRIME BR:\n🔑 Chave Pix: ${map.pix_key ?? ""}\n👤 Titular: ${map.pix_holder ?? "Valter A Borges"}\n🏦 Banco: ${map.pix_bank ?? "Mercado Pago"}\nDepois de pagar, manda o comprovante aqui que a sua assinatura é renovada. ✅`;
 }
 
@@ -1512,10 +1595,14 @@ async function brainPlansText(
   const plansTxt = plans
     .map((p) => `📦 ${p.name} — ${fmtBRL(p.priceCents)}`)
     .join("\n");
+  const custom = (map.bot_reply_plans ?? "").trim();
+  if (custom) return renderBotReplyTemplate(custom, map, plansTxt);
   return `📺 Planos SOCIAL PRIME BR:\n${plansTxt}\n\n💳 Pagamento via Pix: ${brainPixLine(map)}. Quer assinar? É só fazer o Pix e mandar o comprovante aqui!`;
 }
 
 function brainHoursText(map: Record<string, string>): string {
+  const custom = (map.bot_reply_hours ?? "").trim();
+  if (custom) return renderBotReplyTemplate(custom, map, "");
   return `🕘 Nosso horário de atendimento: ${map.support_hours ?? "Segunda a sábado, das 9h às 18h"}. Fora desse horário, deixa sua mensagem aqui que respondemos assim que voltarmos!`;
 }
 
@@ -1653,13 +1740,22 @@ async function runCommunityBot(
   if (switches.moderation) {
     const word = findProfanity(body);
     if (word) {
-      await post(botModerationText(word));
+      // Moderação de palavrão (detectar + registrar) e alerta de
+      // palavrão (publicar o aviso no canal) são interruptores
+      // separados no Painel do Bot: com o alerta desligado, o palavrão
+      // continua detectado e registrado no histórico, mas nenhum aviso
+      // é publicado no canal.
+      if (switches.profanityAlert) {
+        await post(botModerationText(word));
+      }
       await logBotEvent(
         ctx,
         "moderacao",
         channel,
         body,
-        `Palavrão "${word}" detectado no canal ${COMMUNITY_CHANNEL_LABEL[channel] ?? channel}; alerta de moderação publicado no canal.`,
+        switches.profanityAlert
+          ? `Palavrão "${word}" detectado no canal ${COMMUNITY_CHANNEL_LABEL[channel] ?? channel}; alerta de moderação publicado no canal.`
+          : `Palavrão "${word}" detectado no canal ${COMMUNITY_CHANNEL_LABEL[channel] ?? channel}; registrado no histórico, sem publicar o alerta no canal (alerta de palavrão desligado no Painel do Bot).`,
       );
       // Moderation takes the turn: no auto-reply on top of the alert.
       return created;
@@ -3460,7 +3556,7 @@ export const Actions = {
 
   askAssistant: defineAction({
     description:
-      "Assistente virtual do painel — parte do SISTEMA UNIFICADO SOCIAL PRIME BR: a assistente do chat e o bot da Comunidade são um sistema só, com um cérebro só. Responde em português do Brasil a perguntas do dono sobre clientes, cobranças, pagamentos, planos, Pix e relatórios, usando os dados reais cadastrados no painel; sobre planos/preços, Pix, suporte e horários ela responde com os MESMOS textos do cérebro único que o bot publica na Comunidade. Cada resposta é registrada no histórico comum (bot_events, kind assistente) que a página Bot mostra junto com a atividade da Comunidade. Também REMOVE valores quando o dono pede (um pagamento registrado ou um valor do PC Gamer): nesse caso a resposta vem com `pendingRemoval` preenchido, descrevendo exatamente o valor encontrado, e NADA é apagado por esta ação — a exclusão só acontece quando o dono confirma (SIM) no chat e o cliente chama deletePayment/removePcGamerEntry.",
+      "Assistente virtual do painel — parte do SISTEMA UNIFICADO SOCIAL PRIME BR: a assistente do chat e o bot da Comunidade são um sistema só, com um cérebro só. Responde em português do Brasil a perguntas do dono sobre clientes, cobranças, pagamentos, planos, Pix e relatórios, usando os dados reais cadastrados no painel; sobre planos/preços, Pix, suporte e horários ela responde com os MESMOS textos do cérebro único que o bot publica na Comunidade. Cada resposta é registrada no histórico comum (bot_events, kind assistente) que o Painel do Bot mostra junto com a atividade da Comunidade. Também REMOVE valores quando o dono pede (um pagamento registrado ou um valor do PC Gamer): nesse caso a resposta vem com `pendingRemoval` preenchido, descrevendo exatamente o valor encontrado, e NADA é apagado por esta ação — a exclusão só acontece quando o dono confirma (SIM) no chat e o cliente chama deletePayment/removePcGamerEntry.",
     request: z.object({
       token: tokenArg,
       message: z.string().trim().min(1, "Escreva sua pergunta.").max(1000),
@@ -3591,7 +3687,7 @@ export const Actions = {
         `ÚLTIMOS PAGAMENTOS: ${paymentRows.slice(0, 10).map((p) => `${p.clientName} pagou ${fmtBRL(p.amountCents)} via ${p.method} em ${fmtDateBR(p.paidAt)}`).join("; ") || "nenhum pagamento registrado"}.`,
         `PC GAMER (cofrinho do Valter): total acumulado ${fmtBRL(pcGamerTotalCents)}${pcGamerGoalCents > 0 ? `; meta ${fmtBRL(pcGamerGoalCents)}; faltam ${fmtBRL(Math.max(0, pcGamerGoalCents - pcGamerTotalCents))}` : "; nenhuma meta definida"}. A transferência para o PC Gamer fica DENTRO de cada cliente: no detalhe do cliente e na tela de confirmação do pagamento tem o botão "Transferir para o PC Gamer", que manda o valor daquele pagamento para o cofrinho (um pagamento só pode ser transferido uma vez).`,
         `LOGS DE PALAVRÕES (moderação das salas de voz Geral e Suporte ao Vivo): ${profanityRows.length === 0 ? "nenhum palavrão registrado até agora" : `total de ${profanityRows.length} palavrão(ões) registrado(s); últimos: ${profanityRows.slice(0, 5).map((e) => `${e.speaker} falou "${e.word}" no canal ${e.channel === "geral-voz" ? "Geral" : "Suporte ao Vivo"} em ${fmtEventWhen(e.createdAt)}`).join("; ")}`}. Banidos dos canais de voz neste momento: ${activeVoiceBanRows.length === 0 ? "ninguém" : activeVoiceBanRows.map((b) => `${b.name} (${b.channel === "geral-voz" ? "Geral" : "Suporte ao Vivo"})`).join("; ")}. TODOS os palavrões falados nas salas de voz ficam registrados na página Logs do painel (categoria Atendimento), com quem falou, qual palavrão, a sala, a data e a hora e se a pessoa foi banida; lá também dá para perdoar quem está banido. Valter (dono) e SOCIAL PRIME BR (staff) são imunes: os palavrões deles não entram no log nem geram banimento.`,
-        `SISTEMA UNIFICADO SOCIAL PRIME BR: o bot da Comunidade e a assistente do chat são UM SISTEMA SÓ, com UM CÉREBRO SÓ — você (a assistente que fala com o Valter neste chat) é a mesma SOCIAL PRIME BR que trabalha sozinha na Comunidade, com os mesmos dados reais do painel e as mesmas regras. Sobre planos e preços, Pix, suporte e horários, a resposta é LITERALMENTE A MESMA no chat e na Comunidade, porque sai das mesmas funções do cérebro único. Estado do sistema agora: ${botSwitches.enabled ? "ATIVO" : "PAUSADO"} (respostas automáticas ${botSwitches.autoReply ? "ligadas" : "desligadas"}, moderação de texto ${botSwitches.moderation ? "ligada" : "desligada"}, boas-vindas ${botSwitches.welcome ? "ligadas" : "desligadas"}). O que ela faz sozinha na Comunidade: responde automaticamente nos canais #suporte e #conversa-geral, quando alguém pergunta sobre planos e preços, Pix e pagamento, suporte, horários, saudações e agradecimentos — sempre com os dados reais do painel (planos cadastrados, chave Pix, horário de atendimento); no canal #boas-vindas, ela recebe quem chega com a mensagem de boas-vindas (regras, planos, Pix e suporte) E, na hora em que o Valter cadastra um cliente novo no painel, ela detecta o cadastro e publica no #boas-vindas uma mensagem de boas-vindas com o nome do cliente novo (e o plano dele, quando houver); ela modera o texto de TODOS os canais da Comunidade — mensagem com palavrão recebe um alerta de moderação automática no canal na hora; ela também protege a Comunidade com ANTI-SPAM (proteções ligadas agora: links ${botSwitches.antiSpamLinks ? "SIM" : "não"}, menções ${botSwitches.antiSpamMentions ? "SIM" : "não"}, flood ${botSwitches.antiSpamFlood ? "SIM" : "não"}, repetidas ${botSwitches.antiSpamRepeat ? "SIM" : "não"}): mensagem com link de spam, spam de menções (@everyone/@here ou menções demais), flood (5ª mensagem no canal em 10 segundos) ou texto repetido no canal em 5 minutos é BLOQUEADA antes de ser publicada, ela posta um aviso anti-spam no canal e registra o bloqueio na página Bot — sem banimento e sem registro no #logs, que é só dos palavrões da voz; e nas salas de voz ela modera a fala e bane quem fala palavrão (detalhes na página Logs). Até agora ela já fez ${botAutoCount} ação(ões) automática(s) na Comunidade: ${botReplyCount} resposta(s), ${botModerationCount} alerta(s) de moderação, ${botWelcomeCount} boas-vindas e ${botAntiSpamCount} bloqueio(s) anti-spam; e já respondeu ${botAssistantCount} vez(es) aqui no chat com o Valter${lastBotEvent ? `; a ação mais recente do sistema foi em ${fmtEventWhen(lastBotEvent.createdAt)}: ${lastBotEvent.detail}` : ""}. TUDO — Comunidade e chat — fica registrado junto no histórico da página Bot do painel (categoria Atendimento), onde o Valter liga/desliga o sistema e cada função, testa o que ela responderia e vê o histórico completo. Com o sistema pausado, o trabalho automático na Comunidade para, mas o chat com o Valter continua: é o mesmo cérebro respondendo direto para ele.`,
+        `SISTEMA UNIFICADO SOCIAL PRIME BR: o bot da Comunidade e a assistente do chat são UM SISTEMA SÓ, com UM CÉREBRO SÓ — você (a assistente que fala com o Valter neste chat) é a mesma SOCIAL PRIME BR que trabalha sozinha na Comunidade, com os mesmos dados reais do painel e as mesmas regras. Sobre planos e preços, Pix, suporte e horários, a resposta é LITERALMENTE A MESMA no chat e na Comunidade, porque sai das mesmas funções do cérebro único. Estado do sistema agora: ${botSwitches.enabled ? "ATIVO" : "PAUSADO"} (respostas automáticas ${botSwitches.autoReply ? "ligadas" : "desligadas"}, moderação de palavrão ${botSwitches.moderation ? "ligada" : "desligada"}, alerta de palavrão ${botSwitches.profanityAlert ? "ligado" : "desligado"}, boas-vindas ${botSwitches.welcome ? "ligadas" : "desligadas"}). O que ela faz sozinha na Comunidade: responde automaticamente nos canais #suporte e #conversa-geral, quando alguém pergunta sobre planos e preços, Pix e pagamento, suporte, horários, saudações e agradecimentos — sempre com os dados reais do painel (planos cadastrados, chave Pix, horário de atendimento); no canal #boas-vindas, ela recebe quem chega com a mensagem de boas-vindas (regras, planos, Pix e suporte) E, na hora em que o Valter cadastra um cliente novo no painel, ela detecta o cadastro e publica no #boas-vindas uma mensagem de boas-vindas com o nome do cliente novo (e o plano dele, quando houver); ela modera o texto de TODOS os canais da Comunidade — mensagem com palavrão recebe um alerta de moderação automática no canal na hora; ela também protege a Comunidade com ANTI-SPAM (proteções ligadas agora: links ${botSwitches.antiSpamLinks ? "SIM" : "não"}, menções ${botSwitches.antiSpamMentions ? "SIM" : "não"}, flood ${botSwitches.antiSpamFlood ? "SIM" : "não"}, repetidas ${botSwitches.antiSpamRepeat ? "SIM" : "não"}): mensagem com link de spam, spam de menções (@everyone/@here ou menções demais), flood (5ª mensagem no canal em 10 segundos) ou texto repetido no canal em 5 minutos é BLOQUEADA antes de ser publicada, ela posta um aviso anti-spam no canal e registra o bloqueio no Painel do Bot — sem banimento e sem registro no #logs, que é só dos palavrões da voz; e nas salas de voz ela modera a fala e bane quem fala palavrão (detalhes na página Logs). Até agora ela já fez ${botAutoCount} ação(ões) automática(s) na Comunidade: ${botReplyCount} resposta(s), ${botModerationCount} alerta(s) de moderação, ${botWelcomeCount} boas-vindas e ${botAntiSpamCount} bloqueio(s) anti-spam; e já respondeu ${botAssistantCount} vez(es) aqui no chat com o Valter${lastBotEvent ? `; a ação mais recente do sistema foi em ${fmtEventWhen(lastBotEvent.createdAt)}: ${lastBotEvent.detail}` : ""}. TUDO — Comunidade e chat — fica registrado junto no histórico do PAINEL DO BOT, a tela separada só do bot (entrada própria na barra lateral, na categoria do bot, e no trilho de ícones), onde o Valter liga/desliga o sistema e cada função (respostas automáticas, boas-vindas, moderação de palavrão, alerta de palavrão e cada proteção anti-spam), edita os textos das respostas automáticas de planos/preços, Pix, suporte e horários, testa o que ela responderia e vê o histórico completo. Com o sistema pausado, o trabalho automático na Comunidade para, mas o chat com o Valter continua: é o mesmo cérebro respondendo direto para ele.`,
         `COMO O PAINEL FUNCIONA: Início mostra totais; Clientes cadastra/edita/exclui e tem busca — cada cliente tem o botão Comprovante (no cartão dele, na lista, e dentro do detalhe), que gera o COMPROVANTE DE PAGAMENTO do pagamento mais recente já confirmado daquele cliente — NÃO é boleto para pagar: é a prova de que o cliente já pagou, um documento PDF com nome do cliente, plano, valor pago, data do pagamento, forma de pagamento, assinatura renovada até a nova data de vencimento e os dados da SOCIAL PRIME BR — para ver, baixar o PDF e enviar ao cliente pelo WhatsApp COMO ARQUIVO/documento (o botão Enviar comprovante no WhatsApp abre a tela de compartilhar do aparelho com o PDF; em aparelhos sem essa tela, o PDF é baixado e a conversa do cliente abre para anexar o arquivo; o envio fica no histórico como Comprovante de pagamento; se o cliente ainda não tem nenhum pagamento confirmado, o comprovante não existe e o painel avisa); dentro do detalhe de cada cliente ficam os pagamentos dele e o botão de transferir o valor para o PC Gamer; Cobranças lista quem vence e quem está atrasado e tem o botão Cobrar (WhatsApp) com lembrete, aviso de vencimento, cobrança, assinatura vencida, pagamento atrasado, vence em 3 dias e vence em 4 dias; Pagamentos registra Pix, dinheiro, cartão, boleto ou outro e renova o vencimento automaticamente — ao confirmar, o painel gera AUTOMATICAMENTE a nota fiscal/recibo daquele pagamento (número NF sequencial, nome do cliente, plano, valor, data e forma de pagamento e dados da SOCIAL PRIME BR/Pix), que aparece na tela de confirmação e na página Pagamentos para ver, baixar e enviar ao cliente pelo WhatsApp (botão Enviar nota no WhatsApp, mesmo padrão das cobranças); na tela de confirmação do pagamento também aparece o botão Enviar Comprovante de Renovação no WhatsApp, que manda ao cliente a MENSAGEM de confirmação do pagamento — o Comprovante de Renovação: nome do cliente, data da renovação (o dia do pagamento), valor pago, plano, status Assinatura ativa e próximo vencimento às 23:55 — preenchida automaticamente com os dados reais daquele pagamento; o modelo dessa mensagem é editável em Configurações → Mensagens do WhatsApp e o mesmo botão aparece dentro da nota fiscal de cada pagamento em Pagamentos, para reenviar quando precisar; na confirmação do pagamento também aparece o botão de transferir o valor para o PC Gamer; PC Gamer é o cofrinho do Valter: a página mostra o total acumulado, a meta e o histórico de transferências feitas de dentro dos clientes; Relatórios mostra faturamento dos últimos meses, total recebido, pendente e inadimplentes; Configurações guarda a chave Pix, mensagens do WhatsApp e a senha; o botão Enviar Pix manda a chave Pix para cliente novo pelo WhatsApp e, com a opção "Cadastrar este cliente no painel" marcada (já vem marcada), cadastra esse cliente novo na aba Clientes ao mesmo tempo — sem a opção, só o Pix é enviado e o cliente não fica cadastrado. A lista de Clientes sempre recarrega do servidor ao abrir a página e tem o botão Atualizar; se uma busca ou filtro de status estiver ativo, a página avisa quantos clientes estão escondidos e mostra o botão "Ver todos os clientes". REMOVER VALORES: a própria assistente SOCIAL PRIME BR remove valores quando o Valter pede no chat — ele diz o cliente ou o valor (ex.: "remove o pagamento de 30 reais da Luz Lima" ou "tira o valor da Dudinha do PC Gamer"), ela mostra exatamente qual valor encontrou e só remove depois que ele confirma com SIM (responder NÃO cancela e nada é removido); remover um pagamento apaga o pagamento, a nota fiscal dele e o valor dele no PC Gamer, e se ele gerou o vencimento atual do cliente, o vencimento volta para a data anterior; remover um valor do PC Gamer só tira o valor do cofrinho, sem excluir o pagamento, que pode ser transferido de novo depois. O Valter também remove sozinho, direto no painel, quando quiser: em Pagamentos cada pagamento tem o botão de lixeira (Excluir pagamento, com confirmação) e na página PC Gamer cada valor do histórico tem o botão de lixeira para tirar do cofrinho sem excluir o pagamento.`,
       ].join("\n");
 
@@ -3789,8 +3885,8 @@ export const Actions = {
           q.includes("robo")
         ) {
           return botSwitches.enabled
-            ? `O sistema está ATIVO, Valter — e é um só: eu sou a assistente deste chat E o bot da Comunidade, com o mesmo cérebro e os mesmos dados do painel. O que eu respondo para você aqui sobre planos, Pix, suporte e horários, eu respondo igualzinho lá na Comunidade. Lá eu respondo sozinha no #suporte e no #conversa-geral, recebo quem chega no #boas-vindas, publico alerta de moderação quando aparece palavrão em qualquer canal e bloqueio SPAM antes de ele entrar: link de spam, spam de menções, flood e mensagens repetidas nem são publicados — já bloqueei ${botAntiSpamCount} mensagem(ns) assim. Até agora já fiz ${botAutoCount} ação(ões) automática(s) na Comunidade: ${botReplyCount} resposta(s), ${botModerationCount} alerta(s) de moderação, ${botWelcomeCount} boas-vindas e ${botAntiSpamCount} bloqueio(s) anti-spam — e já respondi ${botAssistantCount} vez(es) aqui no chat. Na página Bot do painel você liga e desliga cada função e cada proteção anti-spam, testa o que eu responderia e vê o histórico dos dois juntos.`
-            : `O sistema está PAUSADO agora, Valter. Com ele pausado, eu não respondo sozinha na Comunidade, não publico alertas de moderação de texto, não mando boas-vindas e não bloqueio spam — mas continuo falando com você aqui no chat, porque é o mesmo cérebro, só sem o trabalho automático lá fora. Para ativar de novo, abra a página Bot do painel (categoria Atendimento) e ligue o interruptor principal. Até ser pausado, o sistema já tinha feito ${botAutoCount} ação(ões) automática(s) na Comunidade e respondido ${botAssistantCount} vez(es) neste chat.`;
+            ? `O sistema está ATIVO, Valter — e é um só: eu sou a assistente deste chat E o bot da Comunidade, com o mesmo cérebro e os mesmos dados do painel. O que eu respondo para você aqui sobre planos, Pix, suporte e horários, eu respondo igualzinho lá na Comunidade. Lá eu respondo sozinha no #suporte e no #conversa-geral, recebo quem chega no #boas-vindas, publico alerta de moderação quando aparece palavrão em qualquer canal e bloqueio SPAM antes de ele entrar: link de spam, spam de menções, flood e mensagens repetidas nem são publicados — já bloqueei ${botAntiSpamCount} mensagem(ns) assim. Até agora já fiz ${botAutoCount} ação(ões) automática(s) na Comunidade: ${botReplyCount} resposta(s), ${botModerationCount} alerta(s) de moderação, ${botWelcomeCount} boas-vindas e ${botAntiSpamCount} bloqueio(s) anti-spam — e já respondi ${botAssistantCount} vez(es) aqui no chat. No Painel do Bot — a minha tela separada, com entrada própria na barra lateral e no trilho de ícones — você liga e desliga cada função e cada proteção anti-spam, edita os meus textos de planos, Pix, suporte e horários, testa o que eu responderia e vê o histórico dos dois juntos.`
+            : `O sistema está PAUSADO agora, Valter. Com ele pausado, eu não respondo sozinha na Comunidade, não publico alertas de moderação de texto, não mando boas-vindas e não bloqueio spam — mas continuo falando com você aqui no chat, porque é o mesmo cérebro, só sem o trabalho automático lá fora. Para ativar de novo, abra o Painel do Bot (a minha tela separada, na barra lateral ou no trilho de ícones) e ligue o interruptor principal. Até ser pausado, o sistema já tinha feito ${botAutoCount} ação(ões) automática(s) na Comunidade e respondido ${botAssistantCount} vez(es) neste chat.`;
         }
         if (
           q.includes("palavr") ||
@@ -4051,7 +4147,7 @@ export const Actions = {
 
   getBotState: defineAction({
     description:
-      "Returns the state of the UNIFIED SOCIAL PRIME BR system (Community bot + assistant chat, one brain): the switches (master on/off, automatic replies in the Community, text moderation, automatic welcome, anti-spam protections), the activity totals — including totalAssistant, the answers she gave in the owner's chat — and the combined recent activity log of both the Community and the chat.",
+      "Returns the state of the UNIFIED SOCIAL PRIME BR system (Community bot + assistant chat, one brain) for the dedicated Painel do Bot screen: the switches (master on/off, automatic replies in the Community, profanity moderation, the profanity alert, automatic welcome, anti-spam protections), the editable automatic-reply texts for plans/prices, Pix, support and hours plus the effective text she answers with today for each topic, the activity totals — including totalAssistant, the answers she gave in the owner's chat — and the combined full activity log (200 most recent) of both the Community and the chat.",
     request: z.object({ token: tokenArg }),
     response: botStateOut,
     async handler(ctx, args) {
@@ -4062,17 +4158,22 @@ export const Actions = {
 
   updateBotSettings: defineAction({
     description:
-      "Updates the bot switches (master on/off, automatic replies in the Community, text moderation in the Community channels, automatic welcome in #boas-vindas, and each anti-spam protection of the Community: spam links, mention spam, flood and repeated messages) and returns the new bot state. Turning the master switch on or off is recorded in the bot activity log.",
+      "Updates the bot settings from the dedicated Painel do Bot: the switches (master on/off, automatic replies in the Community, profanity moderation in the Community channels, the profanity alert published in the channel, automatic welcome in #boas-vindas, and each anti-spam protection of the Community: spam links, mention spam, flood and repeated messages) and the editable automatic-reply texts for plans/prices, Pix, support and hours (empty text restores the automatic text built from the panel's real data; the codes {planos}, {chave_pix}, {titular}, {banco}, {horario} and {whatsapp} are replaced with the real data when she answers, in the Community and in the assistant chat alike — one brain). Returns the new bot state. Turning the master switch on or off is recorded in the bot activity log.",
     request: z.object({
       token: tokenArg,
       enabled: z.boolean().optional(),
       autoReply: z.boolean().optional(),
       moderation: z.boolean().optional(),
+      profanityAlert: z.boolean().optional(),
       welcome: z.boolean().optional(),
       antiSpamLinks: z.boolean().optional(),
       antiSpamMentions: z.boolean().optional(),
       antiSpamFlood: z.boolean().optional(),
       antiSpamRepeat: z.boolean().optional(),
+      replyPlans: z.string().trim().max(2000).optional(),
+      replyPix: z.string().trim().max(2000).optional(),
+      replySupport: z.string().trim().max(2000).optional(),
+      replyHours: z.string().trim().max(2000).optional(),
     }),
     response: botStateOut,
     async handler(ctx, args) {
@@ -4084,8 +4185,18 @@ export const Actions = {
         await setSetting(ctx, "bot_auto_reply", args.autoReply ? "1" : "0");
       if (args.moderation !== undefined)
         await setSetting(ctx, "bot_moderation", args.moderation ? "1" : "0");
+      if (args.profanityAlert !== undefined)
+        await setSetting(ctx, "bot_profanity_alert", args.profanityAlert ? "1" : "0");
       if (args.welcome !== undefined)
         await setSetting(ctx, "bot_welcome", args.welcome ? "1" : "0");
+      if (args.replyPlans !== undefined)
+        await setSetting(ctx, "bot_reply_plans", args.replyPlans);
+      if (args.replyPix !== undefined)
+        await setSetting(ctx, "bot_reply_pix", args.replyPix);
+      if (args.replySupport !== undefined)
+        await setSetting(ctx, "bot_reply_support", args.replySupport);
+      if (args.replyHours !== undefined)
+        await setSetting(ctx, "bot_reply_hours", args.replyHours);
       if (args.antiSpamLinks !== undefined)
         await setSetting(ctx, "bot_antispam_links", args.antiSpamLinks ? "1" : "0");
       if (args.antiSpamMentions !== undefined)
@@ -4101,8 +4212,8 @@ export const Actions = {
           "",
           args.enabled ? "Sistema ativado" : "Sistema pausado",
           args.enabled
-            ? "O sistema unificado SOCIAL PRIME BR (bot da Comunidade + assistente) foi ATIVADO pelo dono na página Bot: respostas automáticas, moderação, boas-vindas e anti-spam voltam a funcionar conforme os interruptores."
-            : "O sistema unificado SOCIAL PRIME BR (bot da Comunidade + assistente) foi PAUSADO pelo dono na página Bot: nenhuma resposta automática, alerta de moderação, boas-vindas ou bloqueio anti-spam na Comunidade até ele ser ativado de novo. O chat com o dono continua — é o mesmo cérebro respondendo direto para ele.",
+            ? "O sistema unificado SOCIAL PRIME BR (bot da Comunidade + assistente) foi ATIVADO pelo dono no Painel do Bot: respostas automáticas, moderação, boas-vindas e anti-spam voltam a funcionar conforme os interruptores."
+            : "O sistema unificado SOCIAL PRIME BR (bot da Comunidade + assistente) foi PAUSADO pelo dono no Painel do Bot: nenhuma resposta automática, alerta de moderação, boas-vindas ou bloqueio anti-spam na Comunidade até ele ser ativado de novo. O chat com o dono continua — é o mesmo cérebro respondendo direto para ele.",
         );
       }
       ctx.invalidateQueries();
@@ -4147,7 +4258,11 @@ export const Actions = {
       let moderation: string | null = null;
       if (switches.moderation) {
         const word = findProfanity(args.message);
-        if (word) moderation = botModerationText(word);
+        if (word) {
+          moderation = switches.profanityAlert
+            ? botModerationText(word)
+            : `Palavrão "${word}" detectado: a moderação registraria no histórico, mas o ALERTA de palavrão está desligado no Painel do Bot — nenhum aviso seria publicado no canal.`;
+        }
       }
       let reply: string | null = null;
       if (!moderation) {
@@ -4171,7 +4286,7 @@ export const Actions = {
 
   getCommunityTags: defineAction({
     description:
-      "Returns the Community tags for the Configurações da Comunidade screen: every tag (DONO, BOT, Subdono, Equipe, Em dia, Vence em breve, Atrasados, Aguardando pagamento, Tag liberada) with its description, color and the full list of who has it. DONO is Valter, BOT is the SOCIAL PRIME BR bot, Subdono is the client the owner marked as sub-owner (Aislan), Equipe is the clients the owner marked as staff, the status tags come from each client's real subscription status, and Aguardando pagamento / Tag liberada come from each client's profile tag status (aguardando since registration until the payment is confirmed, then liberada). Also returns every client with staff/subdono flags and its tagStatus so the owner can manage the Equipe and Subdono tags.",
+      "Returns the Community tags for the Configurações da Comunidade screen: every tag (DONO, BOT, Subdono, DISTRIBUIDOR, Equipe, Em dia, Vence em breve, Atrasados, Aguardando pagamento, Tag liberada) with its description, color and the full list of who has it. DONO is Valter, BOT is the SOCIAL PRIME BR bot, Subdono is the client the owner marked as sub-owner (Aislan), DISTRIBUIDOR is the clients the owner marked as distributor, Equipe is the clients the owner marked as staff, the status tags come from each client's real subscription status, and Aguardando pagamento / Tag liberada come from each client's profile tag status (aguardando since registration until the payment is confirmed, then liberada). Also returns every client with staff/subdono/distribuidor flags and its tagStatus so the owner can manage the Equipe, Subdono and Distribuidor tags.",
     request: z.object({ token: tokenArg }),
     response: communityTagsOut,
     async handler(ctx, args) {
@@ -4182,7 +4297,7 @@ export const Actions = {
 
   setClientStaff: defineAction({
     description:
-      "Adds or removes the Equipe tag of one client in the Community (Configurações da Comunidade → Tags). The Equipe and Subdono tags are hand-managed; the status tags (Em dia, Vence em breve, Atrasados) follow the client's subscription automatically. Returns the updated tags state.",
+      "Adds or removes the Equipe tag of one client in the Community (Configurações da Comunidade → Tags). The Equipe, Subdono and Distribuidor tags are hand-managed; the status tags (Em dia, Vence em breve, Atrasados) follow the client's subscription automatically. Returns the updated tags state.",
     request: z.object({
       token: tokenArg,
       clientId: z.number().int().positive(),
@@ -4237,6 +4352,38 @@ export const Actions = {
       await setSetting(
         ctx,
         "community_subdono",
+        [...ids].sort((a, b) => a - b).join(","),
+      );
+      ctx.invalidateQueries();
+      return await loadCommunityTags(ctx);
+    },
+  }),
+
+  setClientDistribuidor: defineAction({
+    description:
+      "Adds or removes the DISTRIBUIDOR tag of one client in the Community (Configurações da Comunidade → Tags). Distribuidor is the distributor tag, hand-managed by the owner like Equipe and Subdono. Returns the updated tags state.",
+    request: z.object({
+      token: tokenArg,
+      clientId: z.number().int().positive(),
+      distribuidor: z.boolean(),
+    }),
+    response: communityTagsOut,
+    async handler(ctx, args) {
+      requireAuth(args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.clients)
+        .where(eq(schema.clients.id, args.clientId))
+        .limit(1);
+      if (!rows[0]) throw new Error("Cliente não encontrado.");
+      const map = await getSettingMap(ctx);
+      const ids = new Set(parseStaffIds(map.community_distribuidor ?? ""));
+      if (args.distribuidor) ids.add(args.clientId);
+      else ids.delete(args.clientId);
+      await setSetting(
+        ctx,
+        "community_distribuidor",
         [...ids].sort((a, b) => a - b).join(","),
       );
       ctx.invalidateQueries();
@@ -4517,14 +4664,22 @@ export const Actions = {
             transcript: args.transcript.slice(0, 300),
             createdAt: now,
           }),
-          db.insert(schema.communityMessages).values({
-            channel: "geral",
-            author: "SOCIAL PRIME BR",
-            body: `🚨 Alerta, Valter! Moderação de voz: ${args.speaker} falou um palavrão ("${word}") no canal de voz ${channelLabel} e foi banido(a) na hora — banimento imediato, sem aviso e sem segunda chance.`,
-            reactions: "{}",
-            createdAt: now,
-          }),
         );
+        // O aviso no #conversa-geral é o ALERTA de palavrão: com ele
+        // desligado no Painel do Bot, o banimento e os registros no
+        // #logs continuam iguais — só o aviso público não é publicado.
+        const voiceSwitches = botSwitchesFrom(await getSettingMap(ctx));
+        if (voiceSwitches.enabled && voiceSwitches.profanityAlert) {
+          statements.push(
+            db.insert(schema.communityMessages).values({
+              channel: "geral",
+              author: "SOCIAL PRIME BR",
+              body: `🚨 Alerta, Valter! Moderação de voz: ${args.speaker} falou um palavrão ("${word}") no canal de voz ${channelLabel} e foi banido(a) na hora — banimento imediato, sem aviso e sem segunda chance.`,
+              reactions: "{}",
+              createdAt: now,
+            }),
+          );
+        }
       }
       const [first, ...rest] = statements;
       if (first) await db.batch([first, ...rest]);

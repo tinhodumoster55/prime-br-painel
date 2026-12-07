@@ -4,12 +4,10 @@ import {
 AlarmClock,
 BadgeCheck,
 Bell,
-Bot,
 CalendarClock,
 Check,
 Clock3,
 Copy,
-Crown,
 Download,
 FileText,
 Gamepad2,
@@ -38,6 +36,53 @@ type Settings,
 } from "./lib";
 
 const FIELDS = actionFields<typeof Actions>();
+
+// Emoji de cada tag (pedido do Valter): aparece junto com o nome da tag
+// em todos os lugares onde ela aparece — lista de Clientes, Detalhes,
+// Cobranças, Cobrar agora, Membros da Comunidade e Configurações da
+// Comunidade → Tags. Cores, nomes e funções das tags não mudam.
+export const TAG_EMOJI = {
+  dono: "👑",
+  bot: "🤖",
+  subdono: "💎",
+  distribuidor: "📦",
+  equipe: "⭐",
+  em_dia: "✅",
+  vence_em_breve: "⏰",
+  atrasados: "⚠️",
+  aguardando_pagamento: "⏳",
+  tag_liberada: "✅",
+} as const;
+
+export function tagEmojiForId(id: string): string {
+  switch (id) {
+    case "dono":
+      return TAG_EMOJI.dono;
+    case "bot":
+      return TAG_EMOJI.bot;
+    case "subdono":
+      return TAG_EMOJI.subdono;
+    case "distribuidor":
+      return TAG_EMOJI.distribuidor;
+    case "equipe":
+      return TAG_EMOJI.equipe;
+    case "em_dia":
+      return TAG_EMOJI.em_dia;
+    case "proximo":
+    case "vence_em_breve":
+      return TAG_EMOJI.vence_em_breve;
+    case "atrasado":
+    case "atrasados":
+      return TAG_EMOJI.atrasados;
+    case "aguardando_pagamento":
+      return TAG_EMOJI.aguardando_pagamento;
+    case "tag_liberada":
+    case "liberada":
+      return TAG_EMOJI.tag_liberada;
+    default:
+      return "";
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Official WhatsApp logo (green speech bubble with phone), drawn as an SVG
@@ -73,7 +118,7 @@ export function BotTag({ className = "" }: { className?: string }) {
       aria-label="Bot — SOCIAL PRIME BR"
       title="Bot — SOCIAL PRIME BR"
     >
-      <Bot className="h-3.5 w-3.5" aria-hidden /> BOT
+      <span aria-hidden>{TAG_EMOJI.bot}</span> BOT
     </span>
   );
 }
@@ -81,9 +126,9 @@ export function BotTag({ className = "" }: { className?: string }) {
 // ---------------------------------------------------------------------------
 // SUBDONO tag — Discord-style badge for the sub-owner of the Clube
 // SOCIAL PRIME (Valter's request: Aislan is Subdono). Violet with a
-// crown, right below the gold DONO in hierarchy. Shown next to his name
-// in the Community members list, the panel members sidebar and in
-// Configurações da Comunidade → Tags.
+// diamond (💎), right below the gold DONO in hierarchy. Shown next to
+// his name in the Community members list, the panel members sidebar
+// and in Configurações da Comunidade → Tags.
 // ---------------------------------------------------------------------------
 
 export function SubdonoTag({ className = "" }: { className?: string }) {
@@ -93,7 +138,27 @@ export function SubdonoTag({ className = "" }: { className?: string }) {
       aria-label="Subdono do servidor"
       title="Subdono do servidor"
     >
-      <Crown className="h-3.5 w-3.5" aria-hidden /> Subdono
+      <span aria-hidden>{TAG_EMOJI.subdono}</span> Subdono
+    </span>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// DISTRIBUIDOR tag — Discord-style badge for the distributors of the
+// Clube SOCIAL PRIME (Valter's request). Teal with a package (📦),
+// hand-managed like Subdono and Equipe. Shown next to the member's
+// name in the Community members list, the panel members sidebar and
+// in Configurações da Comunidade → Tags.
+// ---------------------------------------------------------------------------
+
+export function DistribuidorTag({ className = "" }: { className?: string }) {
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1 rounded-[5px] border border-[#5eead4] bg-[#0d9488] px-2 py-[3px] align-middle text-[11px] leading-none font-extrabold tracking-[0.05em] whitespace-nowrap text-white uppercase shadow-[0_0_0_1px_rgba(0,0,0,0.35),0_2px_8px_rgba(13,148,136,0.55)] ${className}`}
+      aria-label="Distribuidor do servidor"
+      title="Distribuidor do servidor"
+    >
+      <span aria-hidden>{TAG_EMOJI.distribuidor}</span> Distribuidor
     </span>
   );
 }
@@ -120,7 +185,7 @@ export function ClientTagBadge({
         title={`Tag de ${client.name} liberada — pagamento confirmado${client.planName ? ` · plano ${client.planName}` : ""}`}
         aria-label={`Tag liberada de ${client.name}`}
       >
-        <Tag className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        <span aria-hidden>{TAG_EMOJI.tag_liberada}</span>
         Tag liberada
         <BadgeCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />
       </span>
@@ -132,7 +197,7 @@ export function ClientTagBadge({
       title={`Tag de ${client.name} aguardando pagamento — só é liberada quando o pagamento for confirmado`}
       aria-label={`Tag de ${client.name} aguardando pagamento`}
     >
-      <Tag className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span aria-hidden>{TAG_EMOJI.aguardando_pagamento}</span>
       Aguardando pagamento
       <Clock3 className="h-3.5 w-3.5 shrink-0" aria-hidden />
     </span>
@@ -143,21 +208,21 @@ export function StatusBadge({ client }: { client: Client }) {
   if (client.status === "em_dia") {
     return (
       <span className="inline-flex items-center gap-1.5 rounded-full bg-[rgba(34,224,122,0.14)] px-2.5 py-1 text-xs font-semibold text-[#22e07a]">
-        <Check className="h-3.5 w-3.5" aria-hidden /> Em Dia
+        <span aria-hidden>{TAG_EMOJI.em_dia}</span> Em Dia
       </span>
     );
   }
   if (client.status === "proximo") {
     return (
       <span className="inline-flex items-center gap-1.5 rounded-full bg-[rgba(255,197,49,0.14)] px-2.5 py-1 text-xs font-semibold text-[#ffc531]">
-        <AlarmClock className="h-3.5 w-3.5" aria-hidden />
+        <span aria-hidden>{TAG_EMOJI.vence_em_breve}</span>
         {client.daysUntilDue === 0 ? "Vence hoje" : `Em ${client.daysUntilDue}d`}
       </span>
     );
   }
   return (
     <span className="inline-flex items-center gap-1.5 rounded-full bg-[rgba(255,71,87,0.14)] px-2.5 py-1 text-xs font-semibold text-[#ff6b7a]">
-      <TriangleAlert className="h-3.5 w-3.5" aria-hidden />
+      <span aria-hidden>{TAG_EMOJI.atrasados}</span>
       Atrasado {client.daysLate}d
     </span>
   );
@@ -762,7 +827,7 @@ export function ClientFormModal({
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-bold text-white">Tag do perfil</span>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-[rgba(240,178,50,0.65)] bg-[rgba(240,178,50,0.12)] px-2.5 py-1 text-xs font-bold whitespace-nowrap text-[#ffd97a]">
-                  <Tag className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <span aria-hidden>{TAG_EMOJI.aguardando_pagamento}</span>
                   Aguardando pagamento
                   <Clock3 className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 </span>

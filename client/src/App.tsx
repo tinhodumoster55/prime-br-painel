@@ -13,7 +13,6 @@ import {
   ChevronDown,
   ChevronRight,
   CreditCard,
-  Crown,
   Download,
   Gamepad2,
   Gem,
@@ -42,7 +41,7 @@ import {
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api } from "./api";
-import { BotTag, FieldError, PrimaryButton, SendPixModal, SubdonoTag } from "./components";
+import { BotTag, DistribuidorTag, FieldError, PrimaryButton, SendPixModal, SubdonoTag } from "./components";
 import { getStoredToken, storeToken, type Page } from "./lib";
 import { Assistant } from "./Assistant";
 import { CommunityPage } from "./community";
@@ -100,7 +99,7 @@ const NAV: NavItem[] = [
   { id: "regras", channel: "regras", label: "Regras", topic: "Regras da Comunidade e do Clube SOCIAL PRIME", icon: Scale },
   { id: "comunidade", channel: "comunidade", label: "Comunidade", topic: "Canais da comunidade SOCIAL PRIME BR", icon: MessagesSquare },
   { id: "logs", channel: "logs", label: "Logs", topic: "Logs de palavrões das salas de voz — quem falou, qual palavrão, quando e se foi banido", icon: ScrollText },
-  { id: "bot", channel: "bot", label: "Bot", topic: "Sistema unificado — bot da Comunidade e assistente SOCIAL PRIME BR, um cérebro só: respondendo, atendendo e moderando", icon: Bot },
+  { id: "bot", channel: "painel-do-bot", label: "Painel do Bot", topic: "Painel próprio do bot SOCIAL PRIME BR — configurações, textos das respostas, testes e histórico do sistema unificado (bot + assistente, um cérebro só)", icon: Bot },
   { id: "configuracoes", channel: "configurações", label: "Configurações", topic: "Configurações do servidor e do painel", icon: Settings },
 ];
 
@@ -124,10 +123,12 @@ const CATEGORIES: { label: string; pages: Page[] }[] = [
       "relatorios",
       "comunidade",
       "logs",
-      "bot",
       "configuracoes",
     ],
   },
+  // O bot tem categoria própria na barra lateral: o Painel do Bot é uma
+  // tela separada só dele, fora dos canais do painel de cobrança.
+  { label: "Bot SOCIAL PRIME BR", pages: ["bot"] },
 ];
 
 const RAIL_PAGES: Page[] = [
@@ -154,7 +155,7 @@ export function OwnerTag({ className = "" }: { className?: string }) {
       aria-label="Dono do servidor"
       title="Dono do servidor"
     >
-      <Crown className="h-3.5 w-3.5" aria-hidden /> Dono
+      <span aria-hidden>👑</span> Dono
     </span>
   );
 }
@@ -374,6 +375,7 @@ function MemberRow({
   isLogo,
   isBot,
   isSubdono,
+  isDistribuidor,
   offline,
   onClick,
 }: {
@@ -383,6 +385,7 @@ function MemberRow({
   isLogo?: boolean;
   isBot?: boolean;
   isSubdono?: boolean;
+  isDistribuidor?: boolean;
   offline?: boolean;
   onClick: () => void;
 }) {
@@ -411,6 +414,7 @@ function MemberRow({
           <span className="truncate">{name}</span>
           {isBot && <BotTag />}
           {isSubdono && <SubdonoTag />}
+          {isDistribuidor && <DistribuidorTag />}
         </span>
         {subtitle && (
           <span className="block truncate text-xs" style={{ color: C.muted }}>
@@ -441,34 +445,48 @@ function MembersSidebar({
   const subdonoIds = new Set(
     (tagsQuery.data?.clients ?? []).filter((c) => c.subdono).map((c) => c.id),
   );
+  const distribuidorIds = new Set(
+    (tagsQuery.data?.clients ?? []).filter((c) => c.distribuidor).map((c) => c.id),
+  );
   const list = clients.data?.clients ?? [];
   const subdono = list.filter((c) => subdonoIds.has(c.id));
-  const online = list.filter((c) => !subdonoIds.has(c.id) && c.status !== "atrasado");
-  const offline = list.filter((c) => !subdonoIds.has(c.id) && c.status === "atrasado");
+  const distribuidor = list.filter((c) => distribuidorIds.has(c.id) && !subdonoIds.has(c.id));
+  const online = list.filter((c) => !subdonoIds.has(c.id) && !distribuidorIds.has(c.id) && c.status !== "atrasado");
+  const offline = list.filter((c) => !subdonoIds.has(c.id) && !distribuidorIds.has(c.id) && c.status === "atrasado");
   const toClients = () => go("clientes");
 
   return (
     <div className="min-h-0 flex-1 vscroll overflow-y-auto px-2 pt-5 pb-4" style={{ background: C.sidebar }}>
       <p className="px-2 pt-1 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>
-        Administrador — 1
+        👑 Administrador — 1
       </p>
       <MemberRow name="Valter" subtitle="SOCIAL PRIME BR 👑" color="#f0b232" isLogo onClick={toClients} />
       <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>
-        Bot — 1
+        🤖 Bot — 1
       </p>
       <MemberRow name="SOCIAL PRIME BR" subtitle="Assistente do painel" color="#949cf7" isLogo isBot onClick={toClients} />
       {subdono.length > 0 && (
         <>
           <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: "#c084fc" }}>
-            Subdono — {subdono.length}
+            💎 Subdono — {subdono.length}
           </p>
           {subdono.map((c) => (
-            <MemberRow key={c.id} name={c.name} subtitle={`Subdono · ${c.planName || "Assinatura"} · ${c.tagStatus === "liberada" ? "Tag liberada" : "Aguardando pagamento"}`} color="#c084fc" isSubdono onClick={toClients} />
+            <MemberRow key={c.id} name={c.name} subtitle={`💎 Subdono · ${c.planName || "Assinatura"} · ${c.tagStatus === "liberada" ? "✅ Tag liberada" : "⏳ Aguardando pagamento"}`} color="#c084fc" isSubdono onClick={toClients} />
+          ))}
+        </>
+      )}
+      {distribuidor.length > 0 && (
+        <>
+          <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: "#2dd4bf" }}>
+            📦 Distribuidor — {distribuidor.length}
+          </p>
+          {distribuidor.map((c) => (
+            <MemberRow key={c.id} name={c.name} subtitle={`📦 Distribuidor · ${c.planName || "Assinatura"} · ${c.tagStatus === "liberada" ? "✅ Tag liberada" : "⏳ Aguardando pagamento"}`} color="#2dd4bf" isDistribuidor onClick={toClients} />
           ))}
         </>
       )}
       <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>
-        Em dia — {online.length}
+        ✅ Em dia — {online.length}
       </p>
       {online.length === 0 && (
         <p className="px-2 text-[13px]" style={{ color: C.muted }}>
@@ -476,15 +494,15 @@ function MembersSidebar({
         </p>
       )}
       {online.map((c) => (
-        <MemberRow key={c.id} name={c.name} subtitle={`${c.planName || "Assinatura"} · ${c.tagStatus === "liberada" ? "Tag liberada" : "Aguardando pagamento"}`} onClick={toClients} />
+        <MemberRow key={c.id} name={c.name} subtitle={`${c.planName || "Assinatura"} · ${c.tagStatus === "liberada" ? "✅ Tag liberada" : "⏳ Aguardando pagamento"}`} onClick={toClients} />
       ))}
       {offline.length > 0 && (
         <>
           <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>
-            Atrasados — {offline.length}
+            ⚠️ Atrasados — {offline.length}
           </p>
           {offline.map((c) => (
-            <MemberRow key={c.id} name={c.name} subtitle={`${c.planName || "Assinatura"} · ${c.tagStatus === "liberada" ? "Tag liberada" : "Aguardando pagamento"}`} offline onClick={toClients} />
+            <MemberRow key={c.id} name={c.name} subtitle={`${c.planName || "Assinatura"} · ${c.tagStatus === "liberada" ? "✅ Tag liberada" : "⏳ Aguardando pagamento"}`} offline onClick={toClients} />
           ))}
         </>
       )}
@@ -636,6 +654,10 @@ export function App() {
 
   const meta = NAV_BY_ID[page];
   const isCommunity = page === "comunidade";
+  // O Painel do Bot é uma tela separada só do bot: sem a barra de canais
+  // do painel de cobrança e sem a lista de membros — a tela inteira é
+  // dele (o trilho de ícones continua, com a entrada própria do bot).
+  const isBotPanel = page === "bot";
 
   const toggleCat = (label: string) =>
     setCollapsedCats((prev) => {
@@ -1027,13 +1049,18 @@ export function App() {
         </div>
       </nav>
 
-      {/* ── Channel sidebar (desktop, hidden for Community which has its own) ── */}
-      {!isCommunity && (
+      {/* ── Channel sidebar (desktop, hidden for Community which has its
+          own, and for the Painel do Bot, que é uma tela separada) ── */}
+      {!isCommunity && !isBotPanel && (
         <aside className="hidden w-60 shrink-0 lg:block">{channelSidebar}</aside>
       )}
 
       {/* ── Main area ── */}
-      {isCommunity ? (
+      {isBotPanel ? (
+        <main className="flex min-w-0 flex-1 flex-col" style={{ background: C.chat }}>
+          <BotPage token={token} go={go} />
+        </main>
+      ) : isCommunity ? (
         <main className="flex min-w-0 flex-1 flex-col">
           <CommunityPage token={token} hideServerRail />
         </main>
@@ -1089,21 +1116,20 @@ export function App() {
               {page === "boasvindas" && <WelcomeChannelPage token={token} />}
               {page === "regras" && <RulesChannelPage token={token} />}
               {page === "logs" && <LogsPage token={token} />}
-              {page === "bot" && <BotPage token={token} />}
             </div>
           </div>
         </main>
       )}
 
       {/* ── Members sidebar (desktop) ── */}
-      {!isCommunity && showMembers && (
+      {!isCommunity && !isBotPanel && showMembers && (
         <aside className="hidden w-60 shrink-0 flex-col xl:flex" style={{ background: C.sidebar }}>
           <div className="h-12 shrink-0 shadow-[0_1px_0_rgba(0,0,0,0.25)]" />
           <MembersSidebar token={token} go={go} />
         </aside>
       )}
       {/* Members overlay (smaller screens) */}
-      {!isCommunity && showMembers && (
+      {!isCommunity && !isBotPanel && showMembers && (
         <div className="absolute inset-0 z-50 flex justify-end xl:hidden">
           <button type="button" onClick={() => setShowMembers(false)} aria-label="Fechar membros" className="flex-1 bg-black/50" />
           <div className="flex w-[260px] max-w-[85vw] flex-col shadow-[-12px_0_32px_rgba(0,0,0,0.5)]" style={{ background: C.sidebar }}>
@@ -1125,7 +1151,7 @@ export function App() {
           tappable backdrop over the main content. Inside, the wider
           panel keeps every label on one readable line — nothing cramped
           and no card floating over the content. */}
-      {!isCommunity && showSidebarMobile && (
+      {!isCommunity && !isBotPanel && showSidebarMobile && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
             className="w-[300px] max-w-[85vw] shrink-0 shadow-[12px_0_32px_rgba(0,0,0,0.5)]"

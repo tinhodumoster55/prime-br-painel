@@ -230,7 +230,7 @@ export function DashboardPage({
           goTo: undefined as Page | undefined,
         },
         {
-          label: "Em Dia",
+          label: "✅ Em Dia",
           value: String(d.emDia),
           sub: `${String(pctEmDia).replace(".", ",")}% da base`,
           icon: CheckCircle2,
@@ -254,7 +254,7 @@ export function DashboardPage({
           goTo: "cobrancas" as Page | undefined,
         },
         {
-          label: "Atrasados",
+          label: "⚠️ Atrasados",
           value: String(d.atrasados),
           sub: `${String(pctAtrasados).replace(".", ",")}% da base`,
           icon: Clock3,
@@ -389,7 +389,7 @@ export function DashboardPage({
             <div className="grid gap-x-6 gap-y-2 lg:grid-cols-3">
               <UrgencyGroup
                 token={token}
-                title="Atrasados"
+                title="⚠️ Atrasados"
                 color="#ff4757"
                 icon={TriangleAlert}
                 clients={overdueList}
@@ -399,7 +399,7 @@ export function DashboardPage({
               />
               <UrgencyGroup
                 token={token}
-                title="Vence hoje"
+                title="⏰ Vence hoje"
                 color="#ff8c42"
                 icon={AlarmClock}
                 clients={dueTodayList}
@@ -409,7 +409,7 @@ export function DashboardPage({
               />
               <UrgencyGroup
                 token={token}
-                title="Vence em breve"
+                title="⏰ Vence em breve"
                 color="#ffc531"
                 icon={Clock3}
                 clients={dueSoonList}
@@ -695,9 +695,9 @@ export function ClientsPage({ token }: { token: string }) {
               }}
             >
               <option value="todos">Todos os Status</option>
-              <option value="em_dia">Em Dia</option>
-              <option value="proximo">Em Breve</option>
-              <option value="atrasado">Atrasados</option>
+              <option value="em_dia">✅ Em Dia</option>
+              <option value="proximo">⏰ Em Breve</option>
+              <option value="atrasado">⚠️ Atrasados</option>
             </select>
             <select
               aria-label="Filtrar pela tag do perfil"
@@ -709,8 +709,8 @@ export function ClientsPage({ token }: { token: string }) {
               }}
             >
               <option value="todas">Todas as tags</option>
-              <option value="aguardando_pagamento">Aguardando pagamento</option>
-              <option value="liberada">Tag liberada</option>
+              <option value="aguardando_pagamento">⏳ Aguardando pagamento</option>
+              <option value="liberada">✅ Tag liberada</option>
             </select>
             <select
               aria-label="Ordenar clientes"
@@ -1548,16 +1548,16 @@ export function ChargesPage({ token }: { token: string }) {
     <div className="grid gap-5">
       <div className="panel-metal flex flex-wrap items-center gap-x-8 gap-y-2 p-4">
         <p className="text-sm text-[var(--dim)]">
-          Atrasados: <strong className="text-[#ff6b7a]">{counts.atrasado}</strong>
+          ⚠️ Atrasados: <strong className="text-[#ff6b7a]">{counts.atrasado}</strong>
         </p>
         <p className="text-sm text-[var(--dim)]">
-          Vence hoje: <strong className="text-[#ff8c42]">{counts.hoje}</strong>
+          ⏰ Vence hoje: <strong className="text-[#ff8c42]">{counts.hoje}</strong>
         </p>
         <p className="text-sm text-[var(--dim)]">
-          Vencendo em breve: <strong className="text-[#ffc531]">{counts.proximo}</strong>
+          ⏰ Vencendo em breve: <strong className="text-[#ffc531]">{counts.proximo}</strong>
         </p>
         <p className="text-sm text-[var(--dim)]">
-          Em dia: <strong className="text-[#22e07a]">{counts.em_dia}</strong>
+          ✅ Em dia: <strong className="text-[#22e07a]">{counts.em_dia}</strong>
         </p>
         <p className="text-sm text-[var(--dim)] sm:ml-auto">
           Total a cobrar: <strong className="text-white">{fmtBRL(pendingTotal)}</strong>
@@ -1568,10 +1568,10 @@ export function ChargesPage({ token }: { token: string }) {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="flex flex-wrap gap-2">
           {chip("todos", "Todos", "#949cf7")}
-          {chip("atrasado", "Atrasados", "#ff4757")}
-          {chip("vence_hoje", "Vence Hoje", "#ff8c42")}
-          {chip("proximo", "Em Breve", "#ffc531")}
-          {chip("em_dia", "Em Dia", "#22e07a")}
+          {chip("atrasado", "⚠️ Atrasados", "#ff4757")}
+          {chip("vence_hoje", "⏰ Vence Hoje", "#ff8c42")}
+          {chip("proximo", "⏰ Em Breve", "#ffc531")}
+          {chip("em_dia", "✅ Em Dia", "#22e07a")}
         </div>
         <div className="relative sm:ml-auto sm:w-72">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4.5 w-4.5 -translate-y-1/2 text-[var(--dim)]" aria-hidden />
@@ -1648,13 +1648,13 @@ export function ChargesPage({ token }: { token: string }) {
         const buckets = [
           {
             key: "atrasados",
-            title: "Atrasados",
+            title: "⚠️ Atrasados",
             color: "#ff4757",
             items: visible.filter((c) => c.status === "atrasado"),
           },
           {
             key: "hoje",
-            title: "Vence hoje",
+            title: "⏰ Vence hoje",
             color: "#ff8c42",
             items: visible.filter(
               (c) => c.status === "proximo" && c.daysUntilDue === 0,
@@ -1662,7 +1662,7 @@ export function ChargesPage({ token }: { token: string }) {
           },
           {
             key: "breve",
-            title: "Vence em breve",
+            title: "⏰ Vence em breve",
             color: "#ffc531",
             items: visible.filter(
               (c) => c.status === "proximo" && c.daysUntilDue > 0,
@@ -1670,7 +1670,7 @@ export function ChargesPage({ token }: { token: string }) {
           },
           {
             key: "emdia",
-            title: "Em dia",
+            title: "✅ Em dia",
             color: "#22e07a",
             items: visible.filter((c) => c.status === "em_dia"),
           },

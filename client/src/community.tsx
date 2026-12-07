@@ -39,7 +39,7 @@ X,
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api } from "./api";
-import { BotTag, FieldError, SubdonoTag } from "./components";
+import { BotTag, DistribuidorTag, FieldError, SubdonoTag, tagEmojiForId } from "./components";
 import { VoiceChannelList } from "./voice";
 import type { CommunityChannel, CommunityMessage } from "./lib";
 import logoUrl from "./assets/logo-social-prime-br.jpg";
@@ -170,12 +170,12 @@ export function OwnerTag({ className = "" }: { className?: string }) {
       aria-label="Dono do servidor"
       title="Dono do servidor"
     >
-      <Crown className="h-3.5 w-3.5" aria-hidden /> Dono
+      <span aria-hidden>👑</span> Dono
     </span>
   );
 }
 
-function MemberRow({ name, status, isLogo, isBot, isSubdono, color, subtitle, onSelect }: { name: string; status: "online" | "idle" | "dnd" | "offline"; isLogo?: boolean; isBot?: boolean; isSubdono?: boolean; color?: string; subtitle?: string; onSelect?: (name: string) => void }) {
+function MemberRow({ name, status, isLogo, isBot, isSubdono, isDistribuidor, color, subtitle, onSelect }: { name: string; status: "online" | "idle" | "dnd" | "offline"; isLogo?: boolean; isBot?: boolean; isSubdono?: boolean; isDistribuidor?: boolean; color?: string; subtitle?: string; onSelect?: (name: string) => void }) {
   const dot = status === "online" ? C.green : status === "idle" ? "#f0b232" : status === "dnd" ? "#f23f43" : "#8a8ab0";
   return (
     <button type="button" onClick={() => onSelect?.(name)} aria-label={`Mencionar ${name} na mensagem`} className="group flex w-full cursor-pointer items-center gap-3 rounded-[4px] px-2 py-[5px] text-left hover:bg-[#2c2c55]">
@@ -192,6 +192,7 @@ function MemberRow({ name, status, isLogo, isBot, isSubdono, color, subtitle, on
           <span className="truncate">{name}</span>
           {isBot && <BotTag />}
           {isSubdono && <SubdonoTag />}
+          {isDistribuidor && <DistribuidorTag />}
         </p>
         {subtitle && <p className="truncate text-xs" style={{ color: C.muted }}>{subtitle}</p>}
       </div>
@@ -215,37 +216,47 @@ function MembersPanel({ token, onSelectMember }: { token: string; onSelectMember
   const subdonoIds = new Set(
     (tagsQuery.data?.clients ?? []).filter((c) => c.subdono).map((c) => c.id),
   );
+  const distribuidorIds = new Set(
+    (tagsQuery.data?.clients ?? []).filter((c) => c.distribuidor).map((c) => c.id),
+  );
   const list = clients.data?.clients ?? [];
   const subdono = list.filter((c) => subdonoIds.has(c.id));
-  const staff = list.filter((c) => staffIds.has(c.id) && !subdonoIds.has(c.id));
-  const online = list.filter((c) => !staffIds.has(c.id) && !subdonoIds.has(c.id) && c.status !== "atrasado");
-  const offline = list.filter((c) => !staffIds.has(c.id) && !subdonoIds.has(c.id) && c.status === "atrasado");
+  const distribuidor = list.filter((c) => distribuidorIds.has(c.id) && !subdonoIds.has(c.id));
+  const staff = list.filter((c) => staffIds.has(c.id) && !subdonoIds.has(c.id) && !distribuidorIds.has(c.id));
+  const online = list.filter((c) => !staffIds.has(c.id) && !subdonoIds.has(c.id) && !distribuidorIds.has(c.id) && c.status !== "atrasado");
+  const offline = list.filter((c) => !staffIds.has(c.id) && !subdonoIds.has(c.id) && !distribuidorIds.has(c.id) && c.status === "atrasado");
   const memberSubtitle = (c: (typeof list)[number]) =>
-    `${c.planName || "Assinatura"} · ${c.tagStatus === "liberada" ? "Tag liberada" : "Aguardando pagamento"}`;
+    `${c.planName || "Assinatura"} · ${c.tagStatus === "liberada" ? "✅ Tag liberada" : "⏳ Aguardando pagamento"}`;
   return (
     <div className="min-h-0 flex-1 vscroll overflow-y-auto px-2 pt-5 pb-4" style={{ background: C.sidebar }}>
-      <p className="px-2 pt-1 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>Administrador — 1</p>
+      <p className="px-2 pt-1 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>👑 Administrador — 1</p>
       <MemberRow name="Valter" status="online" isLogo color="#f0b232" subtitle="SOCIAL PRIME BR 👑" onSelect={onSelectMember} />
-      <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>Bot — 1</p>
+      <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>🤖 Bot — 1</p>
       <MemberRow name="SOCIAL PRIME BR" status="online" isLogo isBot color={C.accent} subtitle="Assistente do painel" onSelect={onSelectMember} />
       {subdono.length > 0 && (
         <>
-          <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: "#c084fc" }}>Subdono — {subdono.length}</p>
-          {subdono.map((c) => <MemberRow key={c.id} name={c.name} status="online" isSubdono color="#c084fc" subtitle={`Subdono · ${memberSubtitle(c)}`} onSelect={onSelectMember} />)}
+          <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: "#c084fc" }}>💎 Subdono — {subdono.length}</p>
+          {subdono.map((c) => <MemberRow key={c.id} name={c.name} status="online" isSubdono color="#c084fc" subtitle={`💎 Subdono · ${memberSubtitle(c)}`} onSelect={onSelectMember} />)}
+        </>
+      )}
+      {distribuidor.length > 0 && (
+        <>
+          <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: "#2dd4bf" }}>📦 Distribuidor — {distribuidor.length}</p>
+          {distribuidor.map((c) => <MemberRow key={c.id} name={c.name} status="online" isDistribuidor color="#2dd4bf" subtitle={`📦 Distribuidor · ${memberSubtitle(c)}`} onSelect={onSelectMember} />)}
         </>
       )}
       {staff.length > 0 && (
         <>
-          <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>Equipe — {staff.length}</p>
+          <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>⭐ Equipe — {staff.length}</p>
           {staff.map((c) => <MemberRow key={c.id} name={c.name} status="online" subtitle={memberSubtitle(c)} onSelect={onSelectMember} />)}
         </>
       )}
-      <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>Online — {online.length}</p>
+      <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>✅ Online — {online.length}</p>
       {online.length === 0 && <p className="px-2 text-[13px]" style={{ color: C.muted }}>Nenhum cliente online.</p>}
       {online.map((c) => <MemberRow key={c.id} name={c.name} status="online" subtitle={memberSubtitle(c)} onSelect={onSelectMember} />)}
       {offline.length > 0 && (
         <>
-          <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>Offline — {offline.length}</p>
+          <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>⚠️ Offline — {offline.length}</p>
           {offline.map((c) => <div key={c.id} className="opacity-40"><MemberRow name={c.name} status="offline" subtitle={memberSubtitle(c)} onSelect={onSelectMember} /></div>)}
         </>
       )}
@@ -350,17 +361,19 @@ function MessageGroup({
 // ---------------------------------------------------------------------------
 // Configurações da Comunidade — Tags
 // Discord-style server settings screen: every tag of the server (DONO, BOT,
-// Subdono, Equipe, Em dia, Vence em breve, Atrasados) with who has it.
-// Subdono and Equipe are managed by hand (add/remove clients); the rest
-// are automatic.
+// Subdono, Distribuidor, Equipe, Em dia, Vence em breve, Atrasados) with
+// who has it. Subdono, Distribuidor and Equipe are managed by hand
+// (add/remove clients); the rest are automatic.
 // ---------------------------------------------------------------------------
-function TagChip({ label, color }: { label: string; color: string }) {
+function TagChip({ label, color, tagId }: { label: string; color: string; tagId?: string }) {
+  const emoji = tagId ? tagEmojiForId(tagId) : "";
   return (
     <span
       className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-[3px] text-[11px] font-bold tracking-[0.04em] uppercase"
       style={{ color, borderColor: color, background: `${color}22` }}
     >
       <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: color }} />
+      {emoji ? <span aria-hidden>{emoji}</span> : null}
       {label}
     </span>
   );
@@ -397,19 +410,33 @@ function CommunitySettings({ token, onClose }: { token: string; onClose: () => v
     onError: (e) => setError(e instanceof Error ? e.message : "Não foi possível salvar a tag."),
   });
 
+  const setDistribuidor = useMutation({
+    mutationFn: async (v: { clientId: number; distribuidor: boolean }) =>
+      await api.setClientDistribuidor({ token, clientId: v.clientId, distribuidor: v.distribuidor }),
+    onSuccess: (data) => {
+      queryClient.setQueryData(["communityTags", token], data);
+      setError(null);
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "Não foi possível salvar a tag."),
+  });
+
   const data = tagsQuery.data;
   const statusLabel = (s: string) =>
-    s === "em_dia" ? "Em dia" : s === "proximo" ? "Vence em breve" : "Atrasado";
-  // Candidates + handlers per managed tag (Equipe / Subdono)
+    s === "em_dia" ? "✅ Em dia" : s === "proximo" ? "⏰ Vence em breve" : "⚠️ Atrasado";
+  // Candidates + handlers per managed tag (Equipe / Subdono / Distribuidor)
   const candidatesFor = (tagId: string) =>
-    (data?.clients ?? []).filter((c) => (tagId === "subdono" ? !c.subdono : !c.staff));
-  const managedPending = setStaff.isPending || setSubdono.isPending;
+    (data?.clients ?? []).filter((c) =>
+      tagId === "subdono" ? !c.subdono : tagId === "distribuidor" ? !c.distribuidor : !c.staff,
+    );
+  const managedPending = setStaff.isPending || setSubdono.isPending || setDistribuidor.isPending;
   const removeManaged = (tagId: string, clientId: number) => {
     if (tagId === "subdono") setSubdono.mutate({ clientId, subdono: false });
+    else if (tagId === "distribuidor") setDistribuidor.mutate({ clientId, distribuidor: false });
     else setStaff.mutate({ clientId, staff: false });
   };
   const addManaged = (tagId: string, clientId: number) => {
     if (tagId === "subdono") setSubdono.mutate({ clientId, subdono: true });
+    else if (tagId === "distribuidor") setDistribuidor.mutate({ clientId, distribuidor: true });
     else setStaff.mutate({ clientId, staff: true });
   };
 
@@ -425,7 +452,7 @@ function CommunitySettings({ token, onClose }: { token: string; onClose: () => v
             <Tag className="h-4.5 w-4.5" style={{ color: C.dim }} aria-hidden /> Tags
           </p>
           <p className="px-2 pt-3 text-xs leading-relaxed" style={{ color: C.muted }}>
-            As tags mostram quem é quem no servidor. As tags Subdono e Equipe você coloca à mão; as outras o painel atualiza sozinho.
+            As tags mostram quem é quem no servidor. As tags Subdono, Distribuidor e Equipe você coloca à mão; as outras o painel atualiza sozinho.
           </p>
         </div>
       </div>
@@ -439,7 +466,7 @@ function CommunitySettings({ token, onClose }: { token: string; onClose: () => v
                 <Tag className="h-5.5 w-5.5 shrink-0" style={{ color: C.accent }} aria-hidden /> Tags da Comunidade
               </h2>
               <p className="mt-1 text-sm" style={{ color: C.dim }}>
-                Veja quem tem cada tag no Clube SOCIAL PRIME e gerencie as tags <strong className="text-white">Subdono</strong> e <strong className="text-white">Equipe</strong> — as tags de status (Em dia, Vence em breve, Atrasados) seguem o vencimento de cada cliente automaticamente, e a tag do perfil nasce como <strong className="text-white">Aguardando pagamento</strong> no cadastro e só vira <strong className="text-white">Tag liberada</strong> quando o pagamento é confirmado.
+                Veja quem tem cada tag no Clube SOCIAL PRIME e gerencie as tags <strong className="text-white">Subdono</strong>, <strong className="text-white">Distribuidor</strong> e <strong className="text-white">Equipe</strong> — as tags de status (Em dia, Vence em breve, Atrasados) seguem o vencimento de cada cliente automaticamente, e a tag do perfil nasce como <strong className="text-white">Aguardando pagamento</strong> no cadastro e só vira <strong className="text-white">Tag liberada</strong> quando o pagamento é confirmado.
               </p>
               <p className="mt-2 text-[11px] font-bold tracking-[0.02em] uppercase md:hidden" style={{ color: C.muted }}>
                 Configurações da Comunidade
@@ -481,7 +508,7 @@ function CommunitySettings({ token, onClose }: { token: string; onClose: () => v
               {data.tags.map((tag) => (
                 <section key={tag.id} className="rounded-[8px] p-4" style={{ background: C.sidebar }} aria-label={`Tag ${tag.label}`}>
                   <div className="flex flex-wrap items-center gap-2">
-                    <TagChip label={tag.label} color={tag.color} />
+                    <TagChip label={tag.label} color={tag.color} tagId={tag.id} />
                     <span className="text-[13px] font-medium" style={{ color: C.dim }}>
                       {tag.members.length} {tag.members.length === 1 ? "membro" : "membros"}
                     </span>
@@ -510,10 +537,11 @@ function CommunitySettings({ token, onClose }: { token: string; onClose: () => v
                             <img src={logoUrl} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover" />
                           )}
                           <span className="min-w-0 flex-1 leading-tight">
-                            <span className="flex flex-wrap items-center gap-1.5 text-[15px] font-medium" style={{ color: m.kind === "dono" ? "#f0b232" : m.kind === "bot" ? C.accent : tag.id === "subdono" ? "#c084fc" : C.text }}>
+                            <span className="flex flex-wrap items-center gap-1.5 text-[15px] font-medium" style={{ color: m.kind === "dono" ? "#f0b232" : m.kind === "bot" ? C.accent : tag.id === "subdono" ? "#c084fc" : tag.id === "distribuidor" ? "#2dd4bf" : C.text }}>
                               <span className="truncate">{m.name}</span>
                               {m.kind === "bot" && <BotTag />}
                               {tag.id === "subdono" && m.kind === "cliente" && <SubdonoTag />}
+                              {tag.id === "distribuidor" && m.kind === "cliente" && <DistribuidorTag />}
                             </span>
                             <span className="block truncate text-xs" style={{ color: C.muted }}>{m.subtitle}</span>
                           </span>
