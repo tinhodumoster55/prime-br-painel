@@ -1,0 +1,14 @@
+{
+  "description": "A billing dashboard for SOCIAL PRIME BR to manage clients, subscriptions, payments, WhatsApp reminders and reports.",
+  "entry": "client/dist/index.html",
+  "managedCronJobs": [],
+  "name": "SOCIAL PRIME BR — Painel de Cobrança",
+  "platformVersion": 31,
+  "runtime": "typescript",
+  "slug": "social-prime-br-painel-de-cobranca",
+  "targets": [
+    "mobile",
+    "desktop",
+    "widget"
+  ]
+}

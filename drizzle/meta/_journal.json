@@ -1,0 +1,118 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1796481681646,
+      "tag": "0001_initial",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796481681646,
+      "tag": "0002_billing_panel_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796484393039,
+      "tag": "0003_add_client_previous_amount_for_price_adjustment_notice",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796486559463,
+      "tag": "0004_add_community_messages_table",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796487357867,
+      "tag": "0005_add_reactions_to_community_messages",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796502184705,
+      "tag": "0006_add_voice_moderation_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796502394114,
+      "tag": "0007_purge_stored_m3u_url_setting",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796503747437,
+      "tag": "0008_purge_voice_bans_for_immune_owner_and_staff",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796505847548,
+      "tag": "0009_add_pc_gamer_piggy_bank_table",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796507202785,
+      "tag": "0010_add_receipts_table_for_automatic_nota_fiscal",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796507489420,
+      "tag": "0011_add_boletos_table_for_client_charge_slips",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796508724917,
+      "tag": "0012_drop_boletos_table_replaced_by_comprovante",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796509390083,
+      "tag": "0013_fix_luz_lima_receipt_nf0001_payment_date",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1796514807859,
+      "tag": "0014_rename_assistant_to_social_prime_br",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1796516844617,
+      "tag": "0015_remove_valter_test_payment_330",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1796521627649,
+      "tag": "0016_add_bot_events_table_for_bot_system",
+      "breakpoints": true
+    }
+  ]
+}

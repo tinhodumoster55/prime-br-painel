@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="color-scheme" content="light dark" />
+    <!-- APLICATIVO (PWA): o painel é um aplicativo instalável de verdade —
+         computador (Windows/Mac/Linux), Android e iOS. O manifesto e os
+         ícones vivem em ./pwa/ (o build os publica junto do painel e o
+         client/build.mjs acerta os nomes dos ícones dentro do manifesto).
+         Com ele o navegador oferece "Instalar aplicativo" / "Adicionar à
+         Tela de Início" e o painel abre em janela própria, tela cheia,
+         com o ícone da coroa da SOCIAL PRIME BR — sem barra de endereço. -->
+    <link rel="manifest" href="./pwa/manifest.webmanifest" />
+    <meta name="theme-color" content="#0d0d24" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="application-name" content="SOCIAL PRIME BR" />
+    <!-- iOS (Safari → Compartilhar → Adicionar à Tela de Início) -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="SOCIAL PRIME BR" />
+    <link rel="apple-touch-icon" href="./pwa/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./pwa/icon-192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="./pwa/icon-512.png" />
+    <title>SOCIAL PRIME BR — Painel de Cobrança</title>
+    <script src="./src/main.tsx" type="module"></script>
+  </head>
+  <body>
+    <div
+      data-generated-space-root=""
+    ></div>
+  </body>
+</html>

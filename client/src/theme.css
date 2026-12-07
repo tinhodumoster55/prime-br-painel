@@ -1,0 +1,213 @@
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600;700;800&display=swap');
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+  --font-sans: "Barlow", system-ui, sans-serif;
+  --font-display: "Barlow", system-ui, sans-serif;
+}
+
+:root {
+  color-scheme: dark;
+  /* Discord palette across the whole panel */
+  --bg: #15152f;
+  --surface: #232348;
+  --surface-2: #232348;
+  --surface-3: #2c2c55;
+  --text: #e9e9f6;
+  --dim: #b3b3d1;
+  --border: #2a2a52;
+  --accent: #5865f2;
+  --accent-strong: #4752c4;
+  --green: #23a559;
+  --yellow: #f0b232;
+  --red: #f23f43;
+  --radius: 8px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+body {
+  background-color: #0d0d24;
+  color: var(--text);
+  font-family: var(--font-sans);
+}
+
+/* Vertical-only scrolling, panel-wide (Valter's request): the page and
+   every scroll region may move up/down only — never sideways. The root is
+   clipped to the viewport width so nothing can push the layout wider than
+   the screen, horizontal overscroll/rubber-banding is off, and every
+   scrollable area carries .vscroll, which hides horizontal overflow and
+   restricts touch gestures to vertical pans (touch-action: pan-y), so a
+   diagonal swipe on the phone can never drag the screen left or right. */
+html,
+body {
+  max-width: 100%;
+  overflow-x: hidden;
+  overscroll-behavior-x: none;
+}
+
+.hatch-space-root {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.vscroll {
+  overflow-x: hidden;
+  overscroll-behavior-x: none;
+  touch-action: pan-y;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+/* Discord-style card surface: flat #232348 with a soft dark edge. */
+.panel-metal {
+  background: #232348;
+  border: 1px solid #2a2a52;
+  border-radius: var(--radius);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.panel-metal-accent {
+  background: #232348;
+  border: 1px solid rgba(88, 101, 242, 0.55);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+.input-dark {
+  background: #101024;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--text);
+  padding: 0.55rem 0.8rem;
+  width: 100%;
+}
+.input-dark:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(88, 101, 242, 0.35);
+}
+.input-dark::placeholder {
+  color: #7d7da3;
+}
+select.input-dark option {
+  background: #232348;
+  color: var(--text);
+}
+input[type="date"].input-dark {
+  color-scheme: dark;
+}
+
+/* Bottom user panel lift (Valter's request): on phones, the shell's
+   floating bottom bar sits over the last ~90px of the screen and covered
+   the Discord-style user panel (Valter's name, the DONO tag, Online and
+   the settings gear), so nothing there could be tapped. The panel gets
+   extra room below it — safe-area inset + clearance for the floating
+   bar — so it rests ABOVE the bar with free space underneath. On large
+   screens there is no floating bar, so the panel keeps its normal
+   compact padding. */
+.user-panel-lift {
+  padding-top: 0.5rem;
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 6.5rem);
+}
+@media (min-width: 64rem) {
+  .user-panel-lift {
+    padding-bottom: 0.5rem;
+  }
+}
+
+/* Same clearance for the server rail's bottom buttons (Pix / Sair),
+   which the floating bar covered on phones too. */
+.rail-lift {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 6.5rem);
+}
+@media (min-width: 64rem) {
+  .rail-lift {
+    padding-bottom: 0.75rem;
+  }
+}
+
+/* Phone tap targets: at least 32px tall. */
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+}
+
+/* Aplicativo instalado (PWA standalone): sem a barra do navegador, o topo
+   do painel encosta na barra de status do aparelho. A classe
+   .pwa-standalone (posta no <html> pelo main.tsx quando o painel abre
+   como aplicativo) empurra o conteúdo para baixo da barra de status /
+   notch usando o safe-area inset real do aparelho. No navegador comum a
+   classe nunca é aplicada e nada muda. */
+html.pwa-standalone .hatch-space-root {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* Assistente — indicador "digitando..." e efeito máquina de escrever.
+   Três pontinhos que pulsam em sequência e um cursor que pisca no fim
+   da resposta enquanto ela é revelada palavra por palavra. */
+@keyframes spbr-typing-dot {
+  0%, 60%, 100% { opacity: 0.25; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-2px); }
+}
+@keyframes spbr-caret-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+.typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+}
+.typing-dots > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #949cf7;
+  display: inline-block;
+  animation: spbr-typing-dot 1.2s infinite ease-in-out;
+}
+.typing-dots > span:nth-child(2) { animation-delay: 0.15s; }
+.typing-dots > span:nth-child(3) { animation-delay: 0.3s; }
+.typewriter-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.12em;
+  background: #949cf7;
+  animation: spbr-caret-blink 0.9s step-end infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .typing-dots > span,
+  .typewriter-cursor {
+    animation: none;
+  }
+  .typewriter-cursor { opacity: 0.6; }
+}
