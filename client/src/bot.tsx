@@ -26,6 +26,7 @@ const CHANNEL_LABEL: Record<string, string> = {
   suporte: "#suporte",
   pagamentos: "#pagamentos",
   geral: "#conversa-geral",
+  chat: "Chat com o Valter",
 };
 
 const KIND_META: Record<
@@ -51,6 +52,10 @@ const KIND_META: Record<
   antispam: {
     label: "Anti-spam",
     className: "bg-[#f0b232] text-[#101024]",
+  },
+  assistente: {
+    label: "Assistente — chat",
+    className: "bg-[#23a559] text-white",
   },
 };
 
@@ -186,14 +191,19 @@ export function BotPage({ token }: { token: string }) {
       <div className="flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1">
           <h2 className="font-display text-[22px] font-semibold tracking-wide text-white uppercase">
-            Bot — SOCIAL PRIME BR
+            Bot + Assistente — SOCIAL PRIME BR
           </h2>
           <p className="mt-1 text-sm text-[var(--dim)]">
-            O sistema de bot do painel: a SOCIAL PRIME BR é o bot principal.
-            Ela responde sozinha na Comunidade, ajuda no atendimento, cuida
-            da moderação e bloqueia spam antes de ele entrar nos canais —
-            aqui você liga, desliga e acompanha tudo que ela faz
-            automaticamente.
+            Agora é <strong className="text-white">um sistema só</strong>: o
+            bot da Comunidade e a assistente do chat são a mesma SOCIAL PRIME
+            BR, com <strong className="text-white">um cérebro só</strong>. O
+            que ela responde para você no chat sobre planos, preços, Pix,
+            suporte e horários, ela responde igualzinho na Comunidade — com
+            os mesmos dados reais do painel e as mesmas regras. Ela responde
+            sozinha na Comunidade, dá boas-vindas, cuida da moderação,
+            bloqueia spam antes de ele entrar nos canais e fala com você no
+            chat por texto e voz. Aqui você liga, desliga e acompanha tudo
+            que ela faz — nos dois lugares, junto.
           </p>
         </div>
         <button
@@ -222,8 +232,9 @@ export function BotPage({ token }: { token: string }) {
               SOCIAL PRIME BR <BotTag />
             </p>
             <p className="mt-0.5 text-sm text-[var(--dim)]">
-              Bot principal do painel e da Comunidade — atendimento e
-              moderação automáticos.
+              Sistema único do painel: bot da Comunidade + assistente do
+              chat, um cérebro só — atendimento, moderação e anti-spam
+              automáticos, e o chat com você por texto e voz.
             </p>
             <p className="mt-1.5">
               <span
@@ -239,8 +250,8 @@ export function BotPage({ token }: { token: string }) {
                 {state.isPending
                   ? "Carregando…"
                   : enabled
-                    ? "Bot ATIVO"
-                    : "Bot PAUSADO"}
+                    ? "Sistema ATIVO"
+                    : "Sistema PAUSADO"}
               </span>
             </p>
           </div>
@@ -252,7 +263,7 @@ export function BotPage({ token }: { token: string }) {
               on={enabled}
               disabled={state.isPending || update.isPending}
               onChange={(next) => update.mutate({ enabled: next })}
-              label="Ligar ou desligar o bot SOCIAL PRIME BR"
+              label="Ligar ou desligar o sistema unificado SOCIAL PRIME BR (bot e assistente)"
             />
           </div>
         </div>
@@ -261,68 +272,74 @@ export function BotPage({ token }: { token: string }) {
           <p className="mt-3 flex items-start gap-2 rounded-[8px] bg-[rgba(242,63,67,0.12)] px-4 py-3 text-sm text-[#ffb3b5]">
             <ShieldAlert className="mt-0.5 h-4.5 w-4.5 shrink-0" aria-hidden />
             <span>
-              Com o bot pausado, a SOCIAL PRIME BR não responde sozinha na
-              Comunidade, não publica alertas de moderação de texto, não
-              manda boas-vindas e não bloqueia spam. O chat da assistente
-              (quando você fala com ela) continua funcionando normalmente.
+              Com o sistema pausado, a SOCIAL PRIME BR não responde sozinha
+              na Comunidade, não publica alertas de moderação de texto, não
+              manda boas-vindas e não bloqueia spam. O chat com você continua
+              funcionando — é o mesmo cérebro, só respondendo direto para
+              você em vez de trabalhar sozinho lá fora.
             </span>
           </p>
         )}
       </section>
 
-      {/* Totals */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+      {/* Totals — Comunidade e chat juntos, do mesmo sistema. */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         {statCard("Respostas na Comunidade", data?.totalReplies ?? 0)}
+        {statCard("Respostas no chat com você", data?.totalAssistant ?? 0)}
         {statCard("Alertas de moderação", data?.totalModerations ?? 0)}
         {statCard("Boas-vindas enviadas", data?.totalWelcomes ?? 0)}
         {statCard("Bloqueios anti-spam", data?.totalAntiSpam ?? 0)}
-        {statCard("Ações do bot (total)", data?.totalEvents ?? 0)}
+        {statCard("Ações do sistema (total)", data?.totalEvents ?? 0)}
       </div>
 
       {/* Feature switches */}
       <section className="panel-metal p-5">
         <h3 className="flex items-center gap-2 text-[15px] font-bold text-white">
           <Bot className="h-5 w-5 text-[#949cf7]" aria-hidden />
-          Funções do bot
+          Funções do sistema
         </h3>
         <div className="mt-3 grid gap-2">
           {featureRow(
             "Respostas automáticas na Comunidade",
-            "Nos canais #suporte e #conversa-geral, o bot responde na hora quando alguém pergunta sobre planos e preços, Pix e pagamento, suporte, horários, saudações e agradecimentos — sempre com os dados reais do painel (planos cadastrados, chave Pix e horário de atendimento).",
+            "Nos canais #suporte e #conversa-geral, ela responde na hora quando alguém pergunta sobre planos e preços, Pix e pagamento, suporte, horários, saudações e agradecimentos — sempre com os dados reais do painel (planos cadastrados, chave Pix e horário de atendimento). É o mesmo cérebro do chat: a resposta é a mesma que ela dá para você.",
             data?.autoReply ?? true,
             (next) => update.mutate({ autoReply: next }),
-            "Ligar ou desligar as respostas automáticas do bot na Comunidade",
+            "Ligar ou desligar as respostas automáticas na Comunidade",
           )}
           {featureRow(
             "Moderação de texto na Comunidade",
-            "O bot lê as mensagens de todos os canais de texto: se aparecer um palavrão, ele publica um alerta de moderação automática no canal na hora e registra no histórico abaixo.",
+            "Ela lê as mensagens de todos os canais de texto: se aparecer um palavrão, ela publica um alerta de moderação automática no canal na hora e registra no histórico abaixo.",
             data?.moderation ?? true,
             (next) => update.mutate({ moderation: next }),
-            "Ligar ou desligar a moderação de texto do bot na Comunidade",
+            "Ligar ou desligar a moderação de texto na Comunidade",
           )}
           {featureRow(
             "Boas-vindas automáticas",
-            "Quando alguém chega e cumprimenta no canal #boas-vindas, o bot responde com a mensagem de boas-vindas do servidor: regras, planos, Pix e onde pedir suporte. E na hora em que você cadastra um cliente novo no painel, o bot detecta o cadastro e publica no #boas-vindas uma mensagem de boas-vindas com o nome do cliente.",
+            "Quando alguém chega e cumprimenta no canal #boas-vindas, ela responde com a mensagem de boas-vindas do servidor: regras, planos, Pix e onde pedir suporte. E na hora em que você cadastra um cliente novo no painel, ela detecta o cadastro e publica no #boas-vindas uma mensagem de boas-vindas com o nome do cliente.",
             data?.welcome ?? true,
             (next) => update.mutate({ welcome: next }),
-            "Ligar ou desligar as boas-vindas automáticas do bot",
+            "Ligar ou desligar as boas-vindas automáticas",
           )}
         </div>
         <div className="mt-3 grid gap-2 text-sm text-[var(--dim)]">
           <p className="flex items-start gap-2">
             <MessagesSquare className="mt-0.5 h-4.5 w-4.5 shrink-0 text-[#949cf7]" aria-hidden />
             <span>
-              <strong className="text-white">No painel:</strong> a mesma
-              SOCIAL PRIME BR é a assistente do chat (botão do robô no canto
-              da tela) — responde sobre clientes, cobranças, pagamentos,
-              planos e Pix com os dados reais e remove valores quando você
-              pede e confirma.
+              <strong className="text-white">No chat com você:</strong> a
+              mesma SOCIAL PRIME BR, no ícone dela no trilho da esquerda —
+              você escreve ou fala e ela responde em texto e voz, ouve
+              sozinha, tem as duas vozes (feminina e masculina) e as
+              perguntas rápidas. Sobre clientes, cobranças, pagamentos e PC
+              Gamer ela usa os dados privados do painel — isso é só seu e
+              nunca vai para a Comunidade. E ela remove valores quando você
+              pede e confirma. Cada resposta dela no chat entra no histórico
+              aqui embaixo, junto com tudo da Comunidade.
             </span>
           </p>
           <p className="flex items-start gap-2">
             <Mic className="mt-0.5 h-4.5 w-4.5 shrink-0 text-[#949cf7]" aria-hidden />
             <span>
-              <strong className="text-white">Nas salas de voz:</strong> o bot
+              <strong className="text-white">Nas salas de voz:</strong> ela
               modera a fala nos canais Geral e Suporte ao Vivo — palavrão
               bane na hora (dono e staff são imunes). Os registros ficam na
               página Logs.
@@ -346,8 +363,8 @@ export function BotPage({ token }: { token: string }) {
           Igual aos bots anti-spam de Discord: a mensagem é analisada{" "}
           <strong className="text-white">antes</strong> de entrar no canal.
           Se for spam, ela <strong className="text-white">não é publicada</strong> —
-          o bot posta um aviso anti-spam no canal e o bloqueio fica
-          registrado no histórico aqui embaixo, com o selo{" "}
+          a SOCIAL PRIME BR posta um aviso anti-spam no canal e o bloqueio
+          fica registrado no histórico aqui embaixo, com o selo{" "}
           <strong className="text-white">Anti-spam</strong>. Cada proteção
           liga e desliga sozinha:
         </p>
@@ -397,14 +414,16 @@ export function BotPage({ token }: { token: string }) {
       <section className="panel-metal p-5">
         <h3 className="flex items-center gap-2 text-[15px] font-bold text-white">
           <Sparkles className="h-5 w-5 text-[#f0b232]" aria-hidden />
-          Testar o bot
+          Testar o sistema
         </h3>
         <p className="mt-1 text-sm text-[var(--dim)]">
           Escreva uma mensagem como se fosse um membro da Comunidade e veja o
-          que o bot faria — sem salvar nada. Experimente: “qual o preço dos
-          planos?”, “qual a chave pix?”, uma saudação no #boas-vindas — ou
-          teste o anti-spam com um link (ex.: “nitro grátis aqui
-          discord.gg/exemplo”) ou “@everyone @everyone @everyone”.
+          que a SOCIAL PRIME BR faria — sem salvar nada. É o mesmo cérebro
+          que responde para você no chat: pergunte “qual o preço dos
+          planos?” ou “qual a chave pix?” aqui e depois no chat, e compare —
+          a resposta é a mesma. Ou teste o anti-spam com um link (ex.:
+          “nitro grátis aqui discord.gg/exemplo”) ou “@everyone @everyone
+          @everyone”.
         </p>
         <form onSubmit={submitTest} className="mt-3 grid gap-3">
           <div className="flex flex-wrap gap-2">
@@ -444,7 +463,7 @@ export function BotPage({ token }: { token: string }) {
               className="flex shrink-0 items-center gap-2 rounded-[8px] bg-[#5865f2] px-4 py-2 text-sm font-bold text-white transition hover:bg-[#4752c4] disabled:opacity-60"
             >
               <Send className="h-4 w-4" aria-hidden />
-              {test.isPending ? "Testando…" : "Ver resposta do bot"}
+              {test.isPending ? "Testando…" : "Ver resposta dela"}
             </button>
           </div>
           <FieldError message={testError} />
@@ -453,9 +472,9 @@ export function BotPage({ token }: { token: string }) {
           <div className="mt-3 grid gap-2">
             {!testResult.enabled && (
               <p className="rounded-[8px] bg-[rgba(242,63,67,0.12)] px-4 py-3 text-sm text-[#ffb3b5]">
-                O bot está PAUSADO — ele não faria nada com essa mensagem.
-                Ligue o interruptor principal acima para o bot voltar a
-                funcionar.
+                O sistema está PAUSADO — ela não faria nada com essa mensagem
+                na Comunidade. Ligue o interruptor principal acima para o
+                sistema voltar a funcionar.
               </p>
             )}
             {testResult.enabled && testResult.antiSpam && (
@@ -472,7 +491,7 @@ export function BotPage({ token }: { token: string }) {
             {testResult.enabled && testResult.moderation && (
               <div className="rounded-[8px] bg-[rgba(242,63,67,0.10)] px-4 py-3">
                 <p className="flex items-center gap-1.5 text-xs font-bold tracking-wide text-[#ff8589] uppercase">
-                  <ShieldAlert className="h-4 w-4" aria-hidden /> O bot
+                  <ShieldAlert className="h-4 w-4" aria-hidden /> Ela
                   publicaria este alerta de moderação no canal:
                 </p>
                 <p className="mt-1.5 text-sm whitespace-pre-wrap text-white">
@@ -483,8 +502,8 @@ export function BotPage({ token }: { token: string }) {
             {testResult.enabled && testResult.reply && (
               <div className="rounded-[8px] bg-[rgba(88,101,242,0.12)] px-4 py-3">
                 <p className="flex items-center gap-1.5 text-xs font-bold tracking-wide text-[#c7cdfa] uppercase">
-                  <Bot className="h-4 w-4" aria-hidden /> O bot responderia
-                  assim no canal:
+                  <Bot className="h-4 w-4" aria-hidden /> Ela responderia
+                  assim no canal — e igualzinho no chat:
                 </p>
                 <p className="mt-1.5 text-sm whitespace-pre-wrap text-white">
                   {testResult.reply}
@@ -496,7 +515,7 @@ export function BotPage({ token }: { token: string }) {
               !testResult.moderation &&
               !testResult.reply && (
                 <p className="rounded-[8px] bg-white/5 px-4 py-3 text-sm text-[var(--dim)]">
-                  O bot ficaria em silêncio para essa mensagem
+                  Ela ficaria em silêncio para essa mensagem
                   {testChannel === "avisos" ||
                   testChannel === "novidades" ||
                   testChannel === "regras" ||
@@ -511,23 +530,26 @@ export function BotPage({ token }: { token: string }) {
         )}
       </section>
 
-      {/* Activity log */}
+      {/* Activity log — Comunidade e chat juntos, um histórico só. */}
       <section className="panel-metal p-5">
         <h3 className="flex items-center gap-2 text-[15px] font-bold text-white">
           <Bot className="h-5 w-5 text-[#949cf7]" aria-hidden />
-          Atividade do bot
+          Atividade do sistema — Comunidade e chat juntos
         </h3>
         <p className="mt-1 text-sm text-[var(--dim)]">
-          Tudo que o bot fez sozinho fica registrado aqui: a mensagem que
-          disparou a ação, o que ele fez e quando.
+          Tudo que a SOCIAL PRIME BR faz fica registrado aqui, num histórico
+          só: o que ela fez sozinha na Comunidade (respostas, moderação,
+          boas-vindas e anti-spam, com o selo de cada tipo) e o que ela
+          respondeu para você no chat (selo verde “Assistente — chat”) — a
+          pergunta ou mensagem que disparou a ação, o que ela fez e quando.
         </p>
         {state.isPending ? (
           <p className="mt-4 text-sm text-[var(--dim)]">Carregando…</p>
         ) : (data?.events.length ?? 0) === 0 ? (
           <p className="mt-4 rounded-[8px] bg-white/5 px-4 py-3 text-sm text-[var(--dim)]">
-            O bot ainda não fez nenhuma ação automática. Poste uma pergunta
-            no canal #suporte da Comunidade — por exemplo “qual o preço dos
-            planos?” — e a resposta dele aparece aqui e lá no canal.
+            Ela ainda não fez nenhuma ação. Poste uma pergunta no canal
+            #suporte da Comunidade — por exemplo “qual o preço dos planos?”
+            — ou pergunte no chat dela, e a resposta aparece aqui.
           </p>
         ) : (
           <div className="mt-4 grid gap-2">
@@ -555,7 +577,7 @@ export function BotPage({ token }: { token: string }) {
                   </div>
                   {ev.trigger && (
                     <p className="mt-1.5 text-sm text-[var(--dim)]">
-                      Mensagem:{" "}
+                      {ev.kind === "assistente" ? "Você no chat: " : "Mensagem: "}
                       <span className="text-white">“{ev.trigger}”</span>
                     </p>
                   )}

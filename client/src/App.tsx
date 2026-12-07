@@ -100,7 +100,7 @@ const NAV: NavItem[] = [
   { id: "regras", channel: "regras", label: "Regras", topic: "Regras da Comunidade e do Clube SOCIAL PRIME", icon: Scale },
   { id: "comunidade", channel: "comunidade", label: "Comunidade", topic: "Canais da comunidade SOCIAL PRIME BR", icon: MessagesSquare },
   { id: "logs", channel: "logs", label: "Logs", topic: "Logs de palavrões das salas de voz — quem falou, qual palavrão, quando e se foi banido", icon: ScrollText },
-  { id: "bot", channel: "bot", label: "Bot", topic: "Sistema de bot — a SOCIAL PRIME BR respondendo, atendendo e moderando na Comunidade", icon: Bot },
+  { id: "bot", channel: "bot", label: "Bot", topic: "Sistema unificado — bot da Comunidade e assistente SOCIAL PRIME BR, um cérebro só: respondendo, atendendo e moderando", icon: Bot },
   { id: "configuracoes", channel: "configurações", label: "Configurações", topic: "Configurações do servidor e do painel", icon: Settings },
 ];
 

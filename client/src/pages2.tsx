@@ -1088,7 +1088,7 @@ export function SupportPage({
     },
     {
       q: "Como funciona o bot do painel?",
-      a: "A SOCIAL PRIME BR é o bot principal do painel e da Comunidade. Na Comunidade, ela responde sozinha nos canais #suporte e #conversa-geral quando alguém pergunta sobre planos e preços, Pix e pagamento, suporte ou horários — sempre com os dados reais do painel —, recebe quem chega no #boas-vindas com a mensagem de boas-vindas e publica um alerta de moderação automática quando aparece um palavrão em qualquer canal de texto. No painel, ela é a assistente do chat e modera as salas de voz. Tudo que o bot faz fica registrado na página Bot (categoria Atendimento), onde você liga/desliga o bot e cada função, testa o que ele responderia e vê o histórico de atividade.",
+      a: "O bot e a assistente são um sistema só: a SOCIAL PRIME BR, com um cérebro só e os mesmos dados reais do painel. Na Comunidade, ela responde sozinha nos canais #suporte e #conversa-geral quando alguém pergunta sobre planos e preços, Pix e pagamento, suporte ou horários — e a resposta é a mesma que ela dá para você no chat sobre esses assuntos —, recebe quem chega no #boas-vindas com a mensagem de boas-vindas, publica um alerta de moderação automática quando aparece um palavrão em qualquer canal de texto e bloqueia spam (links, menções em massa, flood e mensagens repetidas) antes de ele ser publicado. No painel, ela é a assistente do chat (texto e voz) e modera as salas de voz. Tudo que ela faz — na Comunidade e no chat — fica registrado junto na página Bot (categoria Atendimento), onde você liga/desliga o sistema e cada função, testa o que ela responderia e vê o histórico completo.",
     },
   ];
 
