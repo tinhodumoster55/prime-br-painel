@@ -24,6 +24,7 @@ import { api } from "./api";
 import { AppInstallSection } from "./app-install";
 import { ChartsSection } from "./charts";
 import {
+ClientTagBadge,
 ConfirmDialog,
 EditPaymentDateButton,
 EditPaymentDateModal,
@@ -635,7 +636,10 @@ export function ReportsPage({ token }: { token: string }) {
           {r?.defaulters.map((c) => (
             <li key={c.id} className="flex flex-wrap items-center gap-3 py-3">
               <div className="min-w-0 flex-1">
-                <p className="font-medium text-white">{c.name}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-medium text-white">{c.name}</p>
+                  <ClientTagBadge client={c} />
+                </div>
                 <p className="text-xs text-[var(--dim)]">
                   {c.planName || "Assinatura"} · venceu {fmtDateBR(c.dueDate)} · {c.daysLate} dia(s) de atraso
                 </p>

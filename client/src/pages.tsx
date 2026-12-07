@@ -25,6 +25,7 @@ import { api } from "./api";
 import { AppInstallModal, handleInstallRequest } from "./app-install";
 import { ChartsSection } from "./charts";
 import {
+ClientTagBadge,
 ComprovanteButton,
 ClientFormModal,
 ConfirmDialog,
@@ -144,7 +145,10 @@ function UrgencyGroup({
             {shown.map((c) => (
               <li key={c.id} className="flex flex-col gap-2.5 py-3 sm:flex-row sm:items-center sm:gap-3">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium text-white">{c.name}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="truncate font-medium text-white">{c.name}</p>
+                    <ClientTagBadge client={c} />
+                  </div>
                   <p className="text-xs text-[var(--dim)]">
                     {c.planName || "Assinatura"} · {fmtBRL(c.amountCents)} · {detail(c)}
                   </p>
@@ -501,6 +505,9 @@ export function ClientsPage({ token }: { token: string }) {
   const [tab, setTab] = useState<"clientes" | "planos">("clientes");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<"todos" | Client["status"]>("todos");
+  const [tagFilter, setTagFilter] = useState<
+    "todas" | Client["tagStatus"]
+  >("todas");
   const [sort, setSort] = useState<"vencimento" | "nome" | "valor">("vencimento");
   const [page, setPage] = useState(1);
   const [showNew, setShowNew] = useState(false);
@@ -549,7 +556,11 @@ export function ClientsPage({ token }: { token: string }) {
     },
   });
 
-  const all = clients.data?.clients ?? [];
+  const allFetched = clients.data?.clients ?? [];
+  const all =
+    tagFilter === "todas"
+      ? allFetched
+      : allFetched.filter((c) => c.tagStatus === tagFilter);
   const pageCount = Math.max(1, Math.ceil(all.length / PAGE_SIZE));
   const safePage = Math.min(page, pageCount);
   const pageItems = all.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
@@ -689,6 +700,19 @@ export function ClientsPage({ token }: { token: string }) {
               <option value="atrasado">Atrasados</option>
             </select>
             <select
+              aria-label="Filtrar pela tag do perfil"
+              className="input-dark sm:w-48"
+              value={tagFilter}
+              onChange={(e) => {
+                setTagFilter(e.target.value as typeof tagFilter);
+                setPage(1);
+              }}
+            >
+              <option value="todas">Todas as tags</option>
+              <option value="aguardando_pagamento">Aguardando pagamento</option>
+              <option value="liberada">Tag liberada</option>
+            </select>
+            <select
               aria-label="Ordenar clientes"
               className="input-dark sm:w-44"
               value={sort}
@@ -715,7 +739,7 @@ export function ClientsPage({ token }: { token: string }) {
             </button>
           </div>
 
-          {(search.trim() !== "" || status !== "todos") &&
+          {(search.trim() !== "" || status !== "todos" || tagFilter !== "todas") &&
             totalRegistered !== undefined &&
             clients.isSuccess &&
             all.length < totalRegistered && (
@@ -733,6 +757,7 @@ export function ClientsPage({ token }: { token: string }) {
                   onClick={() => {
                     setSearch("");
                     setStatus("todos");
+                    setTagFilter("todas");
                     setPage(1);
                   }}
                   className="shrink-0 rounded-[8px] bg-[#f0b232] px-3 py-1.5 font-bold text-[#101024] transition hover:brightness-110"
@@ -757,7 +782,7 @@ export function ClientsPage({ token }: { token: string }) {
                 Nenhum cliente encontrado
               </p>
               <p className="mx-auto mt-2 max-w-md text-sm text-[var(--dim)]">
-                {search || status !== "todos"
+                {search || status !== "todos" || tagFilter !== "todas"
                   ? "Ajuste a busca ou os filtros para ver outros clientes."
                   : "Cadastre o primeiro cliente para começar a controlar as assinaturas."}
               </p>
@@ -776,6 +801,7 @@ export function ClientsPage({ token }: { token: string }) {
                       <th className="px-4 py-3 font-semibold">Valor</th>
                       <th className="px-4 py-3 font-semibold">Vencimento</th>
                       <th className="px-4 py-3 font-semibold">Status</th>
+                      <th className="px-4 py-3 font-semibold">Tag do perfil</th>
                       <th className="px-4 py-3 text-right font-semibold">Ações</th>
                     </tr>
                   </thead>
@@ -799,6 +825,7 @@ export function ClientsPage({ token }: { token: string }) {
                         </td>
                         <td className="px-4 py-3 text-[#e9e9f6]">{fmtDateBR(c.dueDate)}</td>
                         <td className="px-4 py-3"><StatusBadge client={c} /></td>
+                        <td className="px-4 py-3"><ClientTagBadge client={c} /></td>
                         <td className="px-4 py-3">
                           <div className="flex items-center justify-end gap-2">
                             <WhatsAppActions token={token} client={c} compact />
@@ -834,6 +861,9 @@ export function ClientsPage({ token }: { token: string }) {
                         <p className="text-xs text-[var(--dim)]">{c.whatsapp}</p>
                       </div>
                       <StatusBadge client={c} />
+                    </div>
+                    <div className="mt-2">
+                      <ClientTagBadge client={c} />
                     </div>
                     <p className="mt-2 text-sm text-[#e9e9f6]">
                       {c.planName || "Assinatura"} · <strong>{fmtBRL(c.amountCents)}</strong> · vence {fmtDateBR(c.dueDate)}
@@ -1016,6 +1046,15 @@ function ClientDetailModal({
               <span className="text-sm text-[#ff8a94]">{client.daysLate} dia(s) de atraso</span>
             )}
           </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <span className="text-sm text-[var(--dim)]">Tag do perfil</span>
+            <ClientTagBadge client={client} />
+          </div>
+          <p className="mt-1.5 text-xs text-[var(--dim)]">
+            {client.tagStatus === "liberada"
+              ? "Tag liberada: o pagamento deste cliente já foi confirmado, então a tag vale no perfil dele(a)."
+              : "Tag ainda não liberada: ela entrou no perfil no cadastro como Aguardando pagamento e só é liberada quando o pagamento for confirmado."}
+          </p>
           {client.notes && (
             <p className="mt-3 rounded-[10px] bg-[rgba(88,101,242,0.08)] px-3 py-2 text-sm text-[#e9e9f6]">
               {client.notes}
@@ -1567,6 +1606,7 @@ export function ChargesPage({ token }: { token: string }) {
               <div className="flex flex-wrap items-center gap-2">
                 <p className="font-semibold text-white">{c.name}</p>
                 <StatusBadge client={c} />
+                <ClientTagBadge client={c} />
               </div>
               <p className="mt-0.5 text-sm text-[var(--dim)]">
                 {c.planName || "Assinatura"} · {fmtBRL(c.amountCents)} · vence {fmtDateBR(c.dueDate)}

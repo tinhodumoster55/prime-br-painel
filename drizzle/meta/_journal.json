@@ -113,6 +113,13 @@
       "when": 1796521627649,
       "tag": "0016_add_bot_events_table_for_bot_system",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1796612094416,
+      "tag": "0017_add_client_tag_status_aguardando_pagamento_liberada",
+      "breakpoints": true
     }
   ]
 }

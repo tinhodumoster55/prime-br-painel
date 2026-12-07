@@ -7,12 +7,14 @@ Bell,
 Bot,
 CalendarClock,
 Check,
+Clock3,
 Copy,
 Download,
 FileText,
 Gamepad2,
 MessageCircle,
 QrCode,
+Tag,
 TriangleAlert,
 X,
 } from "lucide-react";
@@ -76,6 +78,45 @@ export function BotTag({ className = "" }: { className?: string }) {
 }
 
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Tag do perfil do cliente — a tag que nasce no cadastro e só é liberada
+// com o pagamento confirmado. Aguardando: âmbar, com relógio, tracejada
+// para deixar claro que ainda NÃO vale. Liberada: verde, com selo.
+// ---------------------------------------------------------------------------
+
+export function ClientTagBadge({
+  client,
+  className = "",
+}: {
+  client: Pick<Client, "tagStatus" | "planName" | "name">;
+  className?: string;
+}) {
+  if (client.tagStatus === "liberada") {
+    return (
+      <span
+        className={`inline-flex items-center gap-1.5 rounded-full bg-[rgba(35,165,89,0.16)] px-2.5 py-1 text-xs font-bold whitespace-nowrap text-[#7be495] ring-1 ring-[rgba(35,165,89,0.45)] ${className}`}
+        title={`Tag de ${client.name} liberada — pagamento confirmado${client.planName ? ` · plano ${client.planName}` : ""}`}
+        aria-label={`Tag liberada de ${client.name}`}
+      >
+        <Tag className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        Tag liberada
+        <BadgeCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border border-dashed border-[rgba(240,178,50,0.65)] bg-[rgba(240,178,50,0.12)] px-2.5 py-1 text-xs font-bold whitespace-nowrap text-[#ffd97a] ${className}`}
+      title={`Tag de ${client.name} aguardando pagamento — só é liberada quando o pagamento for confirmado`}
+      aria-label={`Tag de ${client.name} aguardando pagamento`}
+    >
+      <Tag className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      Aguardando pagamento
+      <Clock3 className="h-3.5 w-3.5 shrink-0" aria-hidden />
+    </span>
+  );
+}
 
 export function StatusBadge({ client }: { client: Client }) {
   if (client.status === "em_dia") {
@@ -673,6 +714,47 @@ export function ClientFormModal({
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Aparelho, usuário, login, preferências…"
           />
+        </div>
+        {/* Tag do perfil — nasce Aguardando pagamento no cadastro e só
+            é liberada quando o pagamento é confirmado. */}
+        <div className="sm:col-span-2">
+          {editing && client ? (
+            <div
+              className={`rounded-[10px] border px-4 py-3 ${
+                client.tagStatus === "liberada"
+                  ? "border-[rgba(35,165,89,0.5)] bg-[rgba(35,165,89,0.1)]"
+                  : "border-dashed border-[rgba(240,178,50,0.55)] bg-[rgba(240,178,50,0.08)]"
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-bold text-white">Tag do perfil</span>
+                <ClientTagBadge client={client} />
+              </div>
+              <p className="mt-1.5 text-sm text-[var(--dim)]">
+                {client.tagStatus === "liberada"
+                  ? "Esta tag já está liberada porque o pagamento deste cliente foi confirmado no painel."
+                  : "Esta tag ainda está aguardando: ela só é liberada quando você confirmar o pagamento deste cliente em Registrar pagamento."}
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-[10px] border border-dashed border-[rgba(240,178,50,0.55)] bg-[rgba(240,178,50,0.08)] px-4 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-bold text-white">Tag do perfil</span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-[rgba(240,178,50,0.65)] bg-[rgba(240,178,50,0.12)] px-2.5 py-1 text-xs font-bold whitespace-nowrap text-[#ffd97a]">
+                  <Tag className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  Aguardando pagamento
+                  <Clock3 className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                </span>
+              </div>
+              <p className="mt-1.5 text-sm text-[var(--dim)]">
+                Ao salvar este cadastro, a tag entra no perfil do cliente como{" "}
+                <strong className="text-[#ffd97a]">Aguardando pagamento</strong> — ela
+                ainda não fica liberada. Só depois que o pagamento dele for
+                confirmado no painel é que a tag é liberada e passa a valer no
+                perfil.
+              </p>
+            </div>
+          )}
         </div>
         <div className="sticky bottom-0 z-10 -mx-5 -mb-5 border-t border-[var(--border)] bg-[#232348] px-5 pt-3 pb-5 sm:col-span-2">
           <FieldError message={error} />
@@ -1602,6 +1684,8 @@ export function PaymentModal({
     inPcGamer: boolean;
     pcGamerTotalCents: number;
     receipt: Receipt;
+    tagStatus: Client["tagStatus"];
+    planName: string;
   } | null>(null);
   const [showReceipt, setShowReceipt] = useState(false);
 
@@ -1631,6 +1715,8 @@ export function PaymentModal({
         inPcGamer: res.payment.inPcGamer,
         pcGamerTotalCents: res.pcGamerTotalCents,
         receipt: res.receipt,
+        tagStatus: res.client.tagStatus,
+        planName: res.client.planName,
       });
     },
     onError: (e) =>
@@ -1672,6 +1758,27 @@ export function PaymentModal({
           <p className="mt-1 text-sm text-[var(--dim)]">
             Novo vencimento: <strong className="text-white">{fmtDateBR(done.newDue)}</strong> — o status do cliente já foi atualizado.
           </p>
+          {done.tagStatus === "liberada" && (
+            <div className="mt-4 w-full rounded-[10px] border-2 border-[#23a559] bg-[rgba(35,165,89,0.14)] px-4 py-3.5 text-left">
+              <p className="flex flex-wrap items-center gap-2 text-base font-bold text-white">
+                <Tag className="h-5.5 w-5.5 text-[#22e07a]" aria-hidden />
+                Tag do perfil liberada
+                <ClientTagBadge
+                  client={{
+                    tagStatus: done.tagStatus,
+                    planName: done.planName,
+                    name: done.name,
+                  }}
+                />
+              </p>
+              <p className="mt-1 text-sm text-[#bfe9cd]">
+                Com este pagamento confirmado, a tag de{" "}
+                <strong className="text-white">{done.name}</strong> saiu de
+                Aguardando pagamento e agora está{" "}
+                <strong className="text-white">liberada</strong> no perfil dele(a).
+              </p>
+            </div>
+          )}
           <div className="mt-4 w-full rounded-[10px] border-2 border-[#f0b232] bg-[rgba(240,178,50,0.1)] px-4 py-3.5 text-left">
             <p className="flex items-center gap-2 text-base font-bold text-white">
               <BadgeCheck className="h-5.5 w-5.5 text-[#f0b232]" aria-hidden />
@@ -1795,9 +1902,20 @@ export function PaymentModal({
           </div>
         )}
         {selected && (
-          <p className="rounded-[10px] bg-[rgba(88,101,242,0.1)] px-3 py-2 text-sm text-[#e9e9f6]">
-            {selected.name} · {selected.planName || "Assinatura"} · vence em {fmtDateBR(selected.dueDate)}
-          </p>
+          <div className="rounded-[10px] bg-[rgba(88,101,242,0.1)] px-3 py-2.5 text-sm text-[#e9e9f6]">
+            <p>
+              {selected.name} · {selected.planName || "Assinatura"} · vence em {fmtDateBR(selected.dueDate)}
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-[var(--dim)]">Tag do perfil:</span>
+              <ClientTagBadge client={selected} />
+              {selected.tagStatus === "aguardando_pagamento" && (
+                <span className="text-xs text-[#ffd97a]">
+                  Confirmar este pagamento libera a tag.
+                </span>
+              )}
+            </div>
+          </div>
         )}
         <div className="grid grid-cols-2 gap-4">
           <div>
@@ -1866,7 +1984,9 @@ export function PaymentModal({
           </div>
           <p className="mt-3 text-xs text-[var(--dim)]">
             Ao confirmar, o vencimento é renovado pelo período do plano do
-            cliente e a <strong className="text-white">nota fiscal/recibo é
+            cliente, a <strong className="text-white">tag do perfil é liberada</strong>{" "}
+            (sai de Aguardando pagamento) e a{" "}
+            <strong className="text-white">nota fiscal/recibo é
             gerada automaticamente</strong> — na confirmação você envia a nota
             ao cliente no WhatsApp, vê e baixa o arquivo dela. Também aparece
             o botão{" "}
@@ -2230,7 +2350,9 @@ export function SendPixModal({
                   </span>
                   <span className="mt-0.5 block text-xs text-[var(--dim)]">
                     Marcado, o cliente fica salvo na aba Clientes (contratação
-                    hoje, vencimento pelo período do plano) e o Pix sai no nome
+                    hoje, vencimento pelo período do plano) com a tag do perfil
+                    como Aguardando pagamento — ela só é liberada quando o
+                    pagamento dele for confirmado — e o Pix sai no nome
                     dele. Desmarcado, o Pix é enviado mas o cliente NÃO fica
                     cadastrado.
                   </span>

@@ -390,6 +390,9 @@ const clientOut = z.object({
   planName: z.string(),
   amountCents: z.number(),
   previousAmountCents: z.number().nullable(),
+  // Tag do perfil do cliente: "aguardando_pagamento" desde o cadastro
+  // até o primeiro pagamento confirmado; depois "liberada".
+  tagStatus: z.enum(["aguardando_pagamento", "liberada"]),
   startDate: z.string(),
   dueDate: z.string(),
   periodDays: z.number(),
@@ -417,6 +420,7 @@ function toClientOut(
     planName: row.planName,
     amountCents: row.amountCents,
     previousAmountCents: row.previousAmountCents ?? null,
+    tagStatus: row.tagStatus ?? "aguardando_pagamento",
     startDate: row.startDate,
     dueDate: row.dueDate,
     periodDays: row.periodDays,
@@ -1091,6 +1095,7 @@ const communityTagsOut = z.object({
       name: z.string(),
       planName: z.string(),
       status: z.enum(["em_dia", "proximo", "atrasado"]),
+      tagStatus: z.enum(["aguardando_pagamento", "liberada"]),
       staff: z.boolean(),
     }),
   ),
@@ -1179,12 +1184,33 @@ async function loadCommunityTags(
         managed: false,
         members: byStatus("atrasado"),
       },
+      {
+        id: "aguardando_pagamento",
+        label: "Aguardando pagamento",
+        description:
+          "Tag do perfil de quem acabou de ser cadastrado no painel e ainda não teve o pagamento confirmado. A tag já aparece no perfil, mas só é liberada quando o pagamento é confirmado.",
+        color: "#f0b232",
+        managed: false,
+        members: outs
+          .filter((c) => c.tagStatus === "aguardando_pagamento")
+          .map(member),
+      },
+      {
+        id: "tag_liberada",
+        label: "Tag liberada",
+        description:
+          "Clientes cuja tag do perfil já foi liberada porque o pagamento foi confirmado no painel.",
+        color: "#23a559",
+        managed: false,
+        members: outs.filter((c) => c.tagStatus === "liberada").map(member),
+      },
     ],
     clients: outs.map((c) => ({
       id: c.id,
       name: c.name,
       planName: c.planName,
       status: c.status,
+      tagStatus: c.tagStatus,
       staff: staffIds.has(c.id),
     })),
   };
@@ -1924,7 +1950,7 @@ export const Actions = {
   }),
 
   createClient: defineAction({
-    description: "Creates a client, optionally copying name, price and period from a plan. The moment the client is saved, the SOCIAL PRIME BR bot publishes a welcome message with the client's name in the Community's #boas-vindas channel (when the bot and its welcome switch are on) and logs it in the bot activity.",
+    description: "Creates a client, optionally copying name, price and period from a plan. The new client's profile tag is created as 'aguardando_pagamento' (Aguardando pagamento) — it only becomes 'liberada' when a payment for that client is confirmed via registerPayment. The moment the client is saved, the SOCIAL PRIME BR bot publishes a welcome message with the client's name in the Community's #boas-vindas channel (when the bot and its welcome switch are on) and logs it in the bot activity.",
     request: z.object({
       token: tokenArg,
       name: z.string().trim().min(1, "Informe o nome do cliente.").max(120),
@@ -1977,6 +2003,9 @@ export const Actions = {
           planName,
           amountCents,
           previousAmountCents: args.previousAmountCents,
+          // Tag do perfil: todo cadastro novo nasce aguardando o
+          // pagamento — a tag só é liberada em registerPayment.
+          tagStatus: "aguardando_pagamento",
           startDate: args.startDate,
           dueDate,
           periodDays,
@@ -2310,7 +2339,7 @@ export const Actions = {
 
   registerPayment: defineAction({
     description:
-      "Registers a payment for a client and renews the due date by the plan period (starting from the later of today or the current due date). A nota fiscal/recibo for the payment is generated automatically in the same flow (returned as `receipt`) so it can be viewed, downloaded and sent to the client on WhatsApp. The amount is NOT moved to the PC Gamer cofrinho here — that is the separate transferToPcGamer action, triggered by the transfer button inside the client / on the payment confirmation screen.",
+      "Registers a payment for a client and renews the due date by the plan period (starting from the later of today or the current due date). Confirming the payment also LIBERA the client's profile tag: tagStatus goes from 'aguardando_pagamento' to 'liberada' in the same update. A nota fiscal/recibo for the payment is generated automatically in the same flow (returned as `receipt`) so it can be viewed, downloaded and sent to the client on WhatsApp. The amount is NOT moved to the PC Gamer cofrinho here — that is the separate transferToPcGamer action, triggered by the transfer button inside the client / on the payment confirmation screen.",
     request: z.object({
       token: tokenArg,
       clientId: z.number().int().positive(),
@@ -2388,6 +2417,8 @@ export const Actions = {
           // The payment settles the current due date at the current value,
           // so a pending reajuste notice has done its job and is cleared.
           previousAmountCents: null,
+          // Pagamento confirmado = tag do perfil LIBERADA.
+          tagStatus: "liberada",
           updatedAt: Date.now(),
         })
         .where(eq(schema.clients.id, client.id))
@@ -2396,6 +2427,7 @@ export const Actions = {
         ...client,
         dueDate: newDueDate,
         previousAmountCents: null,
+        tagStatus: "liberada" as const,
       };
 
       ctx.invalidateQueries();
@@ -2858,7 +2890,7 @@ export const Actions = {
 
   deletePayment: defineAction({
     description:
-      "Deletes a payment and reverts the client's due date when it is still the due date that payment created.",
+      "Deletes a payment and reverts the client's due date when it is still the due date that payment created. If the client is left with no payment at all, the profile tag goes back to 'aguardando_pagamento' (it is only 'liberada' while a confirmed payment exists).",
     request: z.object({ token: tokenArg, id: z.number().int().positive() }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
@@ -2894,6 +2926,21 @@ export const Actions = {
         await db
           .delete(schema.receipts)
           .where(eq(schema.receipts.paymentId, payment.id));
+        // Tag do perfil: sem nenhum pagamento confirmado restante, a
+        // tag volta para Aguardando pagamento.
+        if (client) {
+          const remaining = await db
+            .select()
+            .from(schema.payments)
+            .where(eq(schema.payments.clientId, client.id))
+            .limit(1);
+          if (remaining.length === 0 && client.tagStatus !== "aguardando_pagamento") {
+            await db
+              .update(schema.clients)
+              .set({ tagStatus: "aguardando_pagamento", updatedAt: Date.now() })
+              .where(eq(schema.clients.id, client.id));
+          }
+        }
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -3471,6 +3518,7 @@ export const Actions = {
       const context = [
         `Hoje é ${fmtDateBR(today)}. Empresa: ${map.company_name ?? "SOCIAL PRIME BR"}. Dono: Valter.`,
         `RESUMO: total de clientes ${outs.length}; em dia ${emDia.length}; próximos do vencimento (até ${dueSoonDays} dias) ${proximos.length}; atrasados ${atrasados.length}.`,
+        `TAG DO PERFIL DO CLIENTE: cada cliente tem uma tag no perfil. Ao cadastrar (nome, WhatsApp, valor e vencimento), a tag nasce como Aguardando pagamento (${outs.filter((c) => c.tagStatus === "aguardando_pagamento").length} cliente(s) nessa situação agora: ${outs.filter((c) => c.tagStatus === "aguardando_pagamento").map((c) => c.name).join(", ") || "nenhum"}). Só quando o pagamento dele é confirmado no painel a tag é LIBERADA (${outs.filter((c) => c.tagStatus === "liberada").length} liberada(s) agora). A tag aparece no perfil do cliente em Clientes (lista e detalhes) e nas Tags da Comunidade (Aguardando pagamento / Tag liberada). Se todos os pagamentos de um cliente forem apagados, a tag volta para Aguardando pagamento.`,
         `FINANCEIRO: faturamento/recebido neste mês ${fmtBRL(monthRevenueCents)}; total recebido (histórico carregado) ${fmtBRL(totalReceivedCents)}; total pendente (próximos + atrasados) ${fmtBRL(pendingCents)}; total em atraso ${fmtBRL(overdueCents)}.`,
         `CLIENTES ATRASADOS: ${fmtList(atrasados, (c) => `, ${c.daysLate} dia(s) de atraso`)}.`,
         `CLIENTES PRÓXIMOS DO VENCIMENTO: ${fmtList(proximos, (c) => `, faltam ${c.daysUntilDue} dia(s)`)}.`,
@@ -3631,7 +3679,18 @@ export const Actions = {
           const reaj = named.previousAmountCents
             ? ` Atenção: tem reajuste ativo, o valor passou de ${fmtBRL(named.previousAmountCents)} para ${fmtBRL(named.amountCents)}.`
             : "";
-          return `${named.name}: plano ${named.planName || "sem plano"}, ${fmtBRL(named.amountCents)}, vence ${fmtDateBR(named.dueDate)} e ${statusTxt}. WhatsApp ${named.whatsapp}.${reaj}`;
+          const tagTxt =
+            named.tagStatus === "liberada"
+              ? " A tag do perfil dele(a) já está LIBERADA (pagamento confirmado)."
+              : " A tag do perfil dele(a) está como AGUARDANDO PAGAMENTO — ela só é liberada quando o pagamento for confirmado no painel.";
+          return `${named.name}: plano ${named.planName || "sem plano"}, ${fmtBRL(named.amountCents)}, vence ${fmtDateBR(named.dueDate)} e ${statusTxt}. WhatsApp ${named.whatsapp}.${reaj}${tagTxt}`;
+        }
+        if (q.includes("tag")) {
+          const aguardando = outs.filter(
+            (c) => c.tagStatus === "aguardando_pagamento",
+          );
+          const liberadas = outs.filter((c) => c.tagStatus === "liberada");
+          return `A tag fica no perfil de cada cliente, Valter. Ao cadastrar um cliente novo (nome, WhatsApp, valor e vencimento), a tag dele entra como Aguardando pagamento — ela NÃO fica liberada na hora. Só quando você confirma o pagamento dele no painel é que a tag é liberada e passa a valer no perfil. Agora: ${aguardando.length} cliente(s) aguardando pagamento${aguardando.length > 0 ? ` (${aguardando.slice(0, 8).map((c) => c.name).join(", ")})` : ""} e ${liberadas.length} com a tag já liberada. Você vê a tag em Clientes, no perfil/detalhes de cada um, e nas Tags da Comunidade.`;
         }
         if (q.includes("atrasad")) {
           if (atrasados.length === 0)
@@ -4017,7 +4076,7 @@ export const Actions = {
 
   getCommunityTags: defineAction({
     description:
-      "Returns the Community tags for the Configurações da Comunidade screen: every tag (DONO, BOT, Equipe, Em dia, Vence em breve, Atrasados) with its description, color and the full list of who has it. DONO is Valter, BOT is the SOCIAL PRIME BR bot, Equipe is the clients the owner marked as staff, and the status tags come from each client's real subscription status. Also returns every client with a staff flag so the owner can manage the Equipe tag.",
+      "Returns the Community tags for the Configurações da Comunidade screen: every tag (DONO, BOT, Equipe, Em dia, Vence em breve, Atrasados, Aguardando pagamento, Tag liberada) with its description, color and the full list of who has it. DONO is Valter, BOT is the SOCIAL PRIME BR bot, Equipe is the clients the owner marked as staff, the status tags come from each client's real subscription status, and Aguardando pagamento / Tag liberada come from each client's profile tag status (aguardando since registration until the payment is confirmed, then liberada). Also returns every client with a staff flag and its tagStatus so the owner can manage the Equipe tag.",
     request: z.object({ token: tokenArg }),
     response: communityTagsOut,
     async handler(ctx, args) {

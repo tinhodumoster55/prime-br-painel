@@ -215,6 +215,8 @@ function MembersPanel({ token, onSelectMember }: { token: string; onSelectMember
   const staff = list.filter((c) => staffIds.has(c.id));
   const online = list.filter((c) => !staffIds.has(c.id) && c.status !== "atrasado");
   const offline = list.filter((c) => !staffIds.has(c.id) && c.status === "atrasado");
+  const memberSubtitle = (c: (typeof list)[number]) =>
+    `${c.planName || "Assinatura"} · ${c.tagStatus === "liberada" ? "Tag liberada" : "Aguardando pagamento"}`;
   return (
     <div className="min-h-0 flex-1 vscroll overflow-y-auto px-2 pt-5 pb-4" style={{ background: C.sidebar }}>
       <p className="px-2 pt-1 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>Administrador — 1</p>
@@ -224,16 +226,16 @@ function MembersPanel({ token, onSelectMember }: { token: string; onSelectMember
       {staff.length > 0 && (
         <>
           <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>Equipe — {staff.length}</p>
-          {staff.map((c) => <MemberRow key={c.id} name={c.name} status="online" subtitle={c.planName || "Assinatura"} onSelect={onSelectMember} />)}
+          {staff.map((c) => <MemberRow key={c.id} name={c.name} status="online" subtitle={memberSubtitle(c)} onSelect={onSelectMember} />)}
         </>
       )}
       <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>Online — {online.length}</p>
       {online.length === 0 && <p className="px-2 text-[13px]" style={{ color: C.muted }}>Nenhum cliente online.</p>}
-      {online.map((c) => <MemberRow key={c.id} name={c.name} status="online" subtitle={c.planName || "Assinatura"} onSelect={onSelectMember} />)}
+      {online.map((c) => <MemberRow key={c.id} name={c.name} status="online" subtitle={memberSubtitle(c)} onSelect={onSelectMember} />)}
       {offline.length > 0 && (
         <>
           <p className="px-2 pt-4 pb-1 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>Offline — {offline.length}</p>
-          {offline.map((c) => <div key={c.id} className="opacity-40"><MemberRow name={c.name} status="offline" subtitle={c.planName || "Assinatura"} onSelect={onSelectMember} /></div>)}
+          {offline.map((c) => <div key={c.id} className="opacity-40"><MemberRow name={c.name} status="offline" subtitle={memberSubtitle(c)} onSelect={onSelectMember} /></div>)}
         </>
       )}
     </div>
@@ -404,7 +406,7 @@ function CommunitySettings({ token, onClose }: { token: string; onClose: () => v
                 <Tag className="h-5.5 w-5.5 shrink-0" style={{ color: C.accent }} aria-hidden /> Tags da Comunidade
               </h2>
               <p className="mt-1 text-sm" style={{ color: C.dim }}>
-                Veja quem tem cada tag no Clube SOCIAL PRIME e gerencie a tag <strong className="text-white">Equipe</strong> — as tags de status (Em dia, Vence em breve, Atrasados) seguem o vencimento de cada cliente automaticamente.
+                Veja quem tem cada tag no Clube SOCIAL PRIME e gerencie a tag <strong className="text-white">Equipe</strong> — as tags de status (Em dia, Vence em breve, Atrasados) seguem o vencimento de cada cliente automaticamente, e a tag do perfil nasce como <strong className="text-white">Aguardando pagamento</strong> no cadastro e só vira <strong className="text-white">Tag liberada</strong> quando o pagamento é confirmado.
               </p>
               <p className="mt-2 text-[11px] font-bold tracking-[0.02em] uppercase md:hidden" style={{ color: C.muted }}>
                 Configurações da Comunidade

@@ -456,7 +456,7 @@ function MembersSidebar({
         </p>
       )}
       {online.map((c) => (
-        <MemberRow key={c.id} name={c.name} subtitle={c.planName || "Assinatura"} onClick={toClients} />
+        <MemberRow key={c.id} name={c.name} subtitle={`${c.planName || "Assinatura"} · ${c.tagStatus === "liberada" ? "Tag liberada" : "Aguardando pagamento"}`} onClick={toClients} />
       ))}
       {offline.length > 0 && (
         <>
@@ -464,7 +464,7 @@ function MembersSidebar({
             Atrasados — {offline.length}
           </p>
           {offline.map((c) => (
-            <MemberRow key={c.id} name={c.name} subtitle={c.planName || "Assinatura"} offline onClick={toClients} />
+            <MemberRow key={c.id} name={c.name} subtitle={`${c.planName || "Assinatura"} · ${c.tagStatus === "liberada" ? "Tag liberada" : "Aguardando pagamento"}`} offline onClick={toClients} />
           ))}
         </>
       )}

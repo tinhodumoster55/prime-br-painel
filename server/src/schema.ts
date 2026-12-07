@@ -28,6 +28,16 @@ export const clients = sqliteTable("clients", {
   // "de R$ X para R$ Y". Null = no pending adjustment notice. Cleared when
   // the next payment is registered (the new price is then in effect).
   previousAmountCents: integer("previous_amount_cents"),
+  // Tag do cliente no perfil: nasce "aguardando_pagamento" quando o
+  // cliente é cadastrado (nome, WhatsApp, valor e vencimento salvos) e
+  // só vira "liberada" quando um pagamento dele é confirmado
+  // (registerPayment). Se todos os pagamentos forem apagados, volta
+  // para "aguardando_pagamento".
+  tagStatus: text("tag_status", {
+    enum: ["aguardando_pagamento", "liberada"],
+  })
+    .notNull()
+    .default("aguardando_pagamento"),
   startDate: text("start_date").notNull(),
   dueDate: text("due_date").notNull(),
   periodDays: integer("period_days").notNull().default(30),
