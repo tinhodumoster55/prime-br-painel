@@ -419,6 +419,12 @@ const SETTING_DEFAULTS: Record<string, string> = {
   bot_antispam_mentions: "1",
   bot_antispam_flood: "1",
   bot_antispam_repeat: "1",
+  // Proteção do dono e da staff no anti-spam (ligada por padrão): quem
+  // posta pelo painel é o dono (Valter, autenticado), então a mensagem
+  // dele NUNCA é bloqueada; e mensagem de membro se passando pelo dono
+  // ou pela staff (Equipe/Subdono/Distribuidor), anunciando chave Pix
+  // falsa ou marcando o dono/staff em massa é bloqueada.
+  bot_antispam_protect_staff: "1",
   // Community tags (Configurações da Comunidade): the "Equipe",
   // "Subdono" and "Distribuidor" tags are hand-managed — comma-separated
   // lists of client ids the owner marked by hand (staff / sub-owner /
@@ -1232,7 +1238,8 @@ const voiceLogOut = z.object({
 // messages are inserted directly in the DB, never through
 // postCommunityMessage, so the bot can never trigger herself.
 // Switches live in settings: bot_enabled (master), bot_auto_reply,
-// bot_moderation, bot_welcome + the four bot_antispam_* — all default ON.
+// bot_moderation, bot_welcome + the bot_antispam_* (links, menções,
+// flood, repetidas e a proteção do dono/staff) — all default ON.
 // The master switch pauses the AUTOMATIC Community work; the chat with
 // the owner is the same brain answering him directly and keeps working.
 // ---------------------------------------------------------------------------
@@ -1269,6 +1276,14 @@ const botStateOut = z.object({
   antiSpamMentions: z.boolean(),
   antiSpamFlood: z.boolean(),
   antiSpamRepeat: z.boolean(),
+  antiSpamProtectStaff: z.boolean(),
+  // Quem a proteção do dono/staff cobre: o dono (Valter, DONO) e os
+  // clientes com as tags Equipe, Subdono ou Distribuidor — nomes e
+  // papéis reais do painel, para a página Bot mostrar quem está
+  // protegido.
+  protectedPeople: z.array(
+    z.object({ name: z.string(), role: z.string() }),
+  ),
   // Textos editáveis das respostas automáticas ("" = texto automático
   // dos dados reais) + a prévia do que ela realmente responde hoje.
   replyPlans: z.string(),
@@ -1285,6 +1300,10 @@ const botStateOut = z.object({
   totalWelcomes: z.number(),
   totalAntiSpam: z.number(),
   totalAssistant: z.number(),
+  // Erros da conversa por voz (kind "erro_voz" no mesmo histórico):
+  // microfone, reconhecimento de voz ou fala da assistente que falhou
+  // no aparelho do dono, registrados pela ação logVoiceError.
+  totalVoiceErrors: z.number(),
   events: z.array(botEventOut),
 });
 
@@ -1298,6 +1317,7 @@ type BotSwitches = {
   antiSpamMentions: boolean;
   antiSpamFlood: boolean;
   antiSpamRepeat: boolean;
+  antiSpamProtectStaff: boolean;
 };
 
 function botSwitchesFrom(map: Record<string, string>): BotSwitches {
@@ -1312,7 +1332,42 @@ function botSwitchesFrom(map: Record<string, string>): BotSwitches {
     antiSpamMentions: on("bot_antispam_mentions"),
     antiSpamFlood: on("bot_antispam_flood"),
     antiSpamRepeat: on("bot_antispam_repeat"),
+    antiSpamProtectStaff: on("bot_antispam_protect_staff"),
   };
+}
+
+// Quem a proteção anti-spam do dono/staff cobre, dos dados reais do
+// painel: o dono (Valter, DONO — fixo) e cada cliente com tag de
+// Equipe, Subdono ou Distribuidor (as listas de ids gerenciadas à mão
+// nas Configurações da Comunidade → Tags). Um cliente com mais de uma
+// tag aparece uma vez só, pelo papel mais alto (Subdono, depois
+// Distribuidor, depois Equipe).
+async function loadProtectedPeople(
+  ctx: Ctx,
+  map: Record<string, string>,
+): Promise<{ name: string; role: string }[]> {
+  const db = ctx.db<typeof schema>();
+  const staffIds = new Set(parseStaffIds(map.community_staff ?? ""));
+  const subdonoIds = new Set(parseStaffIds(map.community_subdono ?? ""));
+  const distribuidorIds = new Set(
+    parseStaffIds(map.community_distribuidor ?? ""),
+  );
+  const rows = await db.select().from(schema.clients);
+  const byId = new Map(rows.map((r) => [r.id, r.name]));
+  const people: { name: string; role: string }[] = [
+    { name: "Valter", role: "DONO" },
+  ];
+  const push = (ids: Set<number>, role: string) => {
+    for (const id of ids) {
+      const name = byId.get(id);
+      if (name && !people.some((p) => p.name === name))
+        people.push({ name, role });
+    }
+  };
+  push(subdonoIds, "Subdono");
+  push(distribuidorIds, "Distribuidor");
+  push(staffIds, "Equipe");
+  return people;
 }
 
 async function loadBotState(
@@ -1327,6 +1382,7 @@ async function loadBotState(
     .orderBy(desc(schema.botEvents.createdAt), desc(schema.botEvents.id));
   return {
     ...switches,
+    protectedPeople: await loadProtectedPeople(ctx, map),
     replyPlans: map.bot_reply_plans ?? "",
     replyPix: map.bot_reply_pix ?? "",
     replySupport: map.bot_reply_support ?? "",
@@ -1341,6 +1397,7 @@ async function loadBotState(
     totalWelcomes: rows.filter((r) => r.kind === "boas_vindas").length,
     totalAntiSpam: rows.filter((r) => r.kind === "antispam").length,
     totalAssistant: rows.filter((r) => r.kind === "assistente").length,
+    totalVoiceErrors: rows.filter((r) => r.kind === "erro_voz").length,
     // Histórico completo (Comunidade + chat juntos): as 200 ações mais
     // recentes do sistema, do mais novo para o mais antigo.
     events: rows.slice(0, 200).map(toBotEventOut),
@@ -1362,6 +1419,57 @@ async function logBotEvent(
     detail: detail.slice(0, 600),
     createdAt: Date.now(),
   });
+}
+
+// ---------------------------------------------------------------------------
+// Gênero da voz escolhida (Luna = feminina, Noah = masculina)
+//
+// O dono escolhe a voz da assistente no chat: Luna (feminina) ou Noah
+// (masculina). A escolha muda a VOZ e também a GRAMÁTICA dela: quem fala
+// é a Luna ou o Noah, então as formas com que ela se refere a si mesma
+// acompanham a voz — "obrigada", "sozinha", "pronta" na voz feminina;
+// "obrigado", "sozinho", "pronto" na masculina. Os textos automáticos
+// (respostas rápidas e propostas) são escritos no feminino (a persona
+// padrão) e o modelo tende ao feminino por causa do nome SOCIAL PRIME
+// BR; esta função é a garantia final, aplicada a TODA resposta do
+// askAssistant antes de ela ser mostrada, falada e registrada: troca os
+// pares conhecidos de autorreferência para o gênero da voz escolhida.
+// Só entram pares que, nas respostas dela, se referem a ela mesma —
+// palavras que descrevem clientes, tags e telas nunca são tocadas.
+// ---------------------------------------------------------------------------
+
+const ASSISTANT_GENDER_PAIRS: [string, string][] = [
+  // [feminina, masculina]
+  ["obrigada", "obrigado"],
+  ["sozinha", "sozinho"],
+  ["pronta", "pronto"],
+  ["grata", "grato"],
+  ["preparada", "preparado"],
+  ["conectada", "conectado"],
+  ["ocupada", "ocupado"],
+  ["cansada", "cansado"],
+  ["satisfeita", "satisfeito"],
+  ["atenta", "atento"],
+  ["animada", "animado"],
+];
+
+function genderizeAssistantReply(
+  text: string,
+  gender: "feminina" | "masculina",
+): string {
+  let out = text;
+  for (const [fem, masc] of ASSISTANT_GENDER_PAIRS) {
+    const from = gender === "masculina" ? fem : masc;
+    const to = gender === "masculina" ? masc : fem;
+    out = out.replace(
+      new RegExp(`(?<![\\p{L}])${from}(?![\\p{L}])`, "giu"),
+      (m) =>
+        m.charAt(0) === m.charAt(0).toUpperCase() && m.charAt(0) !== m.charAt(0).toLowerCase()
+          ? to.charAt(0).toUpperCase() + to.slice(1)
+          : to,
+    );
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -1575,10 +1683,10 @@ function botModerationText(word: string): string {
 // ---------------------------------------------------------------------------
 // Anti-spam da Comunidade — como nos bots anti-spam de Discord (a matéria
 // que o Valter citou): a mensagem é analisada ANTES de ser salva, e o que
-// é spam NÃO entra no canal. Quatro proteções, cada uma com seu
+// é spam NÃO entra no canal. Cinco proteções, cada uma com seu
 // interruptor na página Bot (bot_antispam_links / _mentions / _flood /
-// _repeat, todas ligadas por padrão e sempre atrás do interruptor
-// principal do bot):
+// _repeat / _protect_staff, todas ligadas por padrão e sempre atrás do
+// interruptor principal do bot):
 //  - links: qualquer link na mensagem (site, convite de Discord/
 //    Telegram/WhatsApp, encurtador, link com IP) — e-mails NÃO contam
 //    como link, então a chave Pix (um e-mail) nunca é bloqueada;
@@ -1594,10 +1702,29 @@ function botModerationText(word: string): string {
 // de palavrão: palavrão continua só com o alerta no canal e, na voz, com
 // o registro na aba #logs e o banimento da sala — o anti-spam não cria
 // registro no #logs nem banimento nenhum.
+//
+// PROTEÇÃO DO DONO E DA STAFF (bot_antispam_protect_staff, ligada por
+// padrão — interruptor próprio na seção anti-spam do Painel do Bot):
+//  - IMUNIDADE: quem posta pelo painel é o dono (Valter), autenticado
+//    com a senha dele — com a proteção ligada, a mensagem dele NUNCA é
+//    bloqueada pelo anti-spam, nem por engano (ele pode postar link,
+//    @everyone e avisos oficiais à vontade). As mensagens do próprio
+//    bot já nascem fora do anti-spam (são inseridas direto no banco).
+//  - FALSIDADE: mensagem de membro se passando pelo dono ou pela staff
+//    é bloqueada — dizer que é o Valter/o dono/a equipe, falar em nome
+//    deles, anunciar troca da chave Pix ou apresentar uma chave Pix
+//    diferente da oficial, ou chamar um link de "oficial" fingindo ser
+//    a empresa.
+//  - MENÇÕES À EQUIPE: marcar o dono ou a staff em massa para
+//    incomodar (a mesma pessoa protegida 2+ vezes, ou 2+ menções a
+//    pessoas protegidas na mesma mensagem) é bloqueado — bem antes do
+//    limite genérico de menções.
+// Quem está protegido vem de loadProtectedPeople: Valter (DONO) e os
+// clientes com tag Equipe, Subdono ou Distribuidor.
 // ---------------------------------------------------------------------------
 
 type SpamHit = {
-  type: "link" | "mencoes" | "flood" | "repetida";
+  type: "link" | "mencoes" | "flood" | "repetida" | "impersonacao" | "mencao_equipe";
   label: string;
   detail: string;
 };
@@ -1666,13 +1793,163 @@ function isBotNotice(body: string): boolean {
   return body.startsWith("🛡️") || body.startsWith("⚠️ Moderação automática");
 }
 
+// Primeiro nome normalizado de uma pessoa protegida ("Aislan corno" ->
+// "aislan"), para casar falas e menções. Nomes curtos demais (menos de
+// 3 letras) não entram — casariam com palavras comuns.
+function protectedFirstName(name: string): string {
+  const first = normalizeSpeech(name).split(" ")[0] ?? "";
+  return first.length >= 3 ? first : "";
+}
+
+// Falsidade: a mensagem se passa pelo dono ou pela staff. Devolve a
+// descrição do disfarce, ou null quando a mensagem não finge ser
+// ninguém da equipe. Tudo determinístico, sobre o texto normalizado.
+function findImpersonation(
+  body: string,
+  people: { name: string; role: string }[],
+  officialPixKey: string,
+): string | null {
+  const norm = normalizeSpeech(body);
+  // Se apresentar como dono/staff: "sou o dono", "sou da equipe",
+  // "aqui é o subdono", "em nome do dono/da equipe"...
+  if (
+    /\bsou (o|a) (dono|dona|subdono|subdona|distribuidor|distribuidora|administrador|administradora)\b/.test(
+      norm,
+    ) ||
+    /\bsou (da|do) (equipe|staff|social prime|suporte)\b/.test(norm) ||
+    /\b(aqui e|quem fala e|quem ta falando e) (o |a )?(dono|dona|subdono|subdona|distribuidor|distribuidora)\b/.test(
+      norm,
+    ) ||
+    /\bem nome (do|da) (dono|dona|equipe|staff|social prime)\b/.test(norm) ||
+    /\bfalo (pelo|pela|em nome do|em nome da) (dono|dona|equipe|staff)\b/.test(
+      norm,
+    )
+  )
+    return "a mensagem se apresenta como sendo do dono ou da staff da SOCIAL PRIME BR";
+  // Se apresentar com o nome de uma pessoa protegida ("sou o Aislan",
+  // "aqui é a Dudinha", "em nome do Valter")...
+  for (const person of people) {
+    const fn = protectedFirstName(person.name);
+    if (!fn) continue;
+    const claim = new RegExp(
+      `\\b(sou (o|a) ${fn}|aqui e (o |a )?${fn}|quem fala e (o |a )?${fn}|em nome (do|da) ${fn})\\b`,
+    );
+    if (claim.test(norm))
+      return `a mensagem se passa por ${person.name} (${person.role})`;
+  }
+  // Chave Pix falsa / anúncio de troca de Pix: só o dono anuncia a
+  // chave Pix oficial. Troca anunciada por membro é golpe clássico.
+  if (
+    /\b(chave pix (mudou|trocou|foi alterada|foi trocada)|mudou (a |minha )?chave pix|troquei (a |minha )?chave pix|atualizei (a |minha )?chave pix|meu pix (mudou|trocou|agora e)|novo pix e|nova chave pix e)\b/.test(
+      norm,
+    )
+  )
+    return "a mensagem anuncia uma troca da chave Pix — só o dono anuncia a chave Pix oficial da SOCIAL PRIME BR";
+  if (/\bpix\b/.test(norm)) {
+    const official = officialPixKey.trim().toLowerCase();
+    // Só conta chave APRESENTADA como sendo a chave Pix ("a chave pix
+    // é X", "pix: X", "X é a chave pix") — um membro que só informa o
+    // próprio e-mail/telefone numa conversa sobre Pix não é bloqueado.
+    const presentedEmail =
+      body.match(
+        /(?:chave\s+)?pix[\s:,-]*(?:é|eh|aqui)?[\s:,-]*([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/i,
+      )?.[1] ??
+      body.match(
+        /([\w.+-]+@[\w-]+(?:\.[\w-]+)+)[\s:,-]*(?:é|eh)?[\s:,-]*(?:a\s+)?(?:chave\s+)?pix/i,
+      )?.[1];
+    if (presentedEmail && presentedEmail.toLowerCase() !== official)
+      return "a mensagem apresenta uma chave Pix diferente da chave Pix oficial cadastrada no painel";
+    // A chave oficial é um e-mail: um telefone apresentado como chave
+    // Pix é, por definição, uma chave que não é a oficial.
+    if (
+      official.includes("@") &&
+      /(?:chave\s+)?pix[\s:,-]*(?:é|eh|aqui)?[\s:,-]*(?:\+?55[\s-]?)?\(?\d{2}\)?[\s-]?9?\d{4}[\s-]?\d{4}/i.test(
+        body,
+      )
+    )
+      return "a mensagem apresenta um telefone como chave Pix, mas a chave Pix oficial da SOCIAL PRIME BR é o e-mail cadastrado no painel";
+  }
+  // Link "oficial" falso: link apresentado como sendo da empresa.
+  if (findSpamLink(body) && /\boficial\b/.test(norm))
+    return "a mensagem apresenta um link como se fosse oficial da SOCIAL PRIME BR";
+  return null;
+}
+
+// Menções em massa ao dono/staff: marcar as pessoas protegidas para
+// incomodar. Devolve a descrição, ou null. Uma menção só a uma pessoa
+// protegida é conversa normal e passa; 2+ (a mesma pessoa repetida ou
+// 2+ pessoas protegidas) é marcação em massa.
+function findProtectedMentionSpam(
+  body: string,
+  people: { name: string; role: string }[],
+): string | null {
+  const mentions = body.match(/@[^\s@]+/g) ?? [];
+  if (mentions.length === 0) return null;
+  const keys = people
+    .map((p) => ({ person: p, fn: protectedFirstName(p.name) }))
+    .filter((k) => k.fn);
+  const counts = new Map<string, number>();
+  let total = 0;
+  for (const raw of mentions) {
+    const token = normalizeSpeech(raw.slice(1)).replace(/\s+/g, "");
+    if (!token) continue;
+    for (const { person, fn } of keys) {
+      const full = normalizeSpeech(person.name).replace(/\s+/g, "");
+      if (token === fn || token === full || (fn.length >= 4 && token.startsWith(fn))) {
+        counts.set(person.name, (counts.get(person.name) ?? 0) + 1);
+        total += 1;
+        break;
+      }
+    }
+  }
+  for (const [name, n] of counts) {
+    if (n >= 2)
+      return `a mensagem marca ${name} ${n} vezes na mesma mensagem — marcação em massa de pessoa protegida (dono/staff)`;
+  }
+  if (total >= 2)
+    return `a mensagem marca o dono e a staff em massa (${total} menções a pessoas protegidas numa mensagem só)`;
+  return null;
+}
+
 async function checkAntiSpam(
   ctx: Ctx,
   switches: BotSwitches,
   channel: string,
   body: string,
+  map: Record<string, string>,
+  opts?: { immune?: boolean },
 ): Promise<SpamHit | null> {
   if (!switches.enabled) return null;
+  // IMUNIDADE do dono: quem posta pelo painel é o Valter autenticado —
+  // com a proteção do dono/staff ligada, a mensagem dele nunca é
+  // bloqueada pelo anti-spam, nem por engano.
+  if (opts?.immune && switches.antiSpamProtectStaff) return null;
+  // PROTEÇÃO DO DONO E DA STAFF: falsidade e marcação em massa deles
+  // são checadas ANTES das proteções genéricas — são os bloqueios mais
+  // graves e o motivo registrado precisa dizer isso.
+  if (switches.antiSpamProtectStaff) {
+    const people = await loadProtectedPeople(ctx, map);
+    const impersonation = findImpersonation(
+      body,
+      people,
+      map.pix_key ?? "",
+    );
+    if (impersonation) {
+      return {
+        type: "impersonacao",
+        label: "Se passando pelo dono ou pela staff",
+        detail: `Mensagem bloqueada antes de ser publicada: ${impersonation}. Só o Valter e a staff falam pela SOCIAL PRIME BR.`,
+      };
+    }
+    const staffMention = findProtectedMentionSpam(body, people);
+    if (staffMention) {
+      return {
+        type: "mencao_equipe",
+        label: "Menções em massa ao dono/staff",
+        detail: `Mensagem bloqueada antes de ser publicada: ${staffMention}.`,
+      };
+    }
+  }
   if (switches.antiSpamLinks) {
     const link = findSpamLink(body);
     if (link) {
@@ -1738,6 +2015,10 @@ async function checkAntiSpam(
 }
 
 function antiSpamWarningText(hit: SpamHit): string {
+  if (hit.type === "impersonacao")
+    return `🛡️ Anti-spam: uma mensagem foi bloqueada neste canal e NÃO foi publicada — alguém tentou se passar pelo dono ou pela staff. Só o Valter e a equipe oficial falam pela SOCIAL PRIME BR, e a chave Pix oficial é a cadastrada no painel. Conto com vocês! 🤖`;
+  if (hit.type === "mencao_equipe")
+    return `🛡️ Anti-spam: uma mensagem foi bloqueada neste canal e NÃO foi publicada — marcação em massa do dono ou da staff. O Valter e a equipe são protegidos aqui: sem marcar eles sem parar. Conto com vocês! 🤖`;
   return `🛡️ Anti-spam: uma mensagem foi bloqueada neste canal e NÃO foi publicada — ${hit.label.toLowerCase()} detectado(a). Quem manda spam aqui tem a mensagem apagada antes de entrar. Conto com vocês! 🤖`;
 }
 
@@ -3947,6 +4228,10 @@ export const Actions = {
     request: z.object({
       token: tokenArg,
       message: z.string().trim().min(1, "Escreva sua pergunta.").max(1000),
+      // A voz que o dono escolheu no chat (Luna/Noah): a gramática da
+      // resposta acompanha a voz — formas femininas com a Luna,
+      // masculinas com o Noah (ver genderizeAssistantReply).
+      voiceGender: z.enum(["feminina", "masculina"]).default("feminina"),
       history: z
         .array(
           z.object({
@@ -4032,6 +4317,10 @@ export const Actions = {
       const activeVoiceBanRows = (await db.select().from(schema.voiceBans))
         .filter((b) => !isVoiceImmune(b.name));
       const botSwitches = botSwitchesFrom(map);
+      const protectedPeople = await loadProtectedPeople(ctx, map);
+      const protectedNames = protectedPeople
+        .map((p) => `${p.name} (${p.role})`)
+        .join(", ");
       const botEventRows = await db
         .select()
         .from(schema.botEvents)
@@ -4079,7 +4368,7 @@ export const Actions = {
         `ÚLTIMOS PAGAMENTOS: ${paymentRows.slice(0, 10).map((p) => `${p.clientName} pagou ${fmtBRL(p.amountCents)} via ${p.method} em ${fmtDateBR(p.paidAt)}`).join("; ") || "nenhum pagamento registrado"}.`,
         `PC GAMER (cofrinho do Valter): total acumulado ${fmtBRL(pcGamerTotalCents)}${pcGamerGoalCents > 0 ? `; meta ${fmtBRL(pcGamerGoalCents)}; faltam ${fmtBRL(Math.max(0, pcGamerGoalCents - pcGamerTotalCents))}` : "; nenhuma meta definida"}. A transferência para o PC Gamer fica DENTRO de cada cliente: no detalhe do cliente e na tela de confirmação do pagamento tem o botão "Transferir para o PC Gamer", que manda o valor daquele pagamento para o cofrinho (um pagamento só pode ser transferido uma vez).`,
         `LOGS DE PALAVRÕES (moderação das salas de voz Geral e Suporte ao Vivo): ${profanityRows.length === 0 ? "nenhum palavrão registrado até agora" : `total de ${profanityRows.length} palavrão(ões) registrado(s); últimos: ${profanityRows.slice(0, 5).map((e) => `${e.speaker} falou "${e.word}" no canal ${e.channel === "geral-voz" ? "Geral" : "Suporte ao Vivo"} em ${fmtEventWhen(e.createdAt)}`).join("; ")}`}. Banidos dos canais de voz neste momento: ${activeVoiceBanRows.length === 0 ? "ninguém" : activeVoiceBanRows.map((b) => `${b.name} (${b.channel === "geral-voz" ? "Geral" : "Suporte ao Vivo"})`).join("; ")}. TODOS os palavrões falados nas salas de voz ficam registrados na página Logs do painel (categoria Atendimento), com quem falou, qual palavrão, a sala, a data e a hora e se a pessoa foi banida; lá também dá para perdoar quem está banido. Valter (dono) e SOCIAL PRIME BR (staff) são imunes: os palavrões deles não entram no log nem geram banimento.`,
-        `SISTEMA UNIFICADO SOCIAL PRIME BR: o bot da Comunidade e a assistente do chat são UM SISTEMA SÓ, com UM CÉREBRO SÓ — você (a assistente que fala com o Valter neste chat) é a mesma SOCIAL PRIME BR que trabalha sozinha na Comunidade, com os mesmos dados reais do painel e as mesmas regras. Sobre planos e preços, Pix, suporte e horários, a resposta é LITERALMENTE A MESMA no chat e na Comunidade, porque sai das mesmas funções do cérebro único. Estado do sistema agora: ${botSwitches.enabled ? "ATIVO" : "PAUSADO"} (respostas automáticas ${botSwitches.autoReply ? "ligadas" : "desligadas"}, moderação de palavrão ${botSwitches.moderation ? "ligada" : "desligada"}, alerta de palavrão ${botSwitches.profanityAlert ? "ligado" : "desligado"}, boas-vindas ${botSwitches.welcome ? "ligadas" : "desligadas"}). O que ela faz sozinha na Comunidade: responde automaticamente nos canais #suporte e #conversa-geral, quando alguém pergunta sobre planos e preços, Pix e pagamento, suporte, horários, saudações e agradecimentos — sempre com os dados reais do painel (planos cadastrados, chave Pix, horário de atendimento); no canal #boas-vindas, ela recebe quem chega com a mensagem de boas-vindas (regras, planos, Pix e suporte) E, na hora em que o Valter cadastra um cliente novo no painel, ela detecta o cadastro e publica no #boas-vindas uma mensagem de boas-vindas com o nome do cliente novo (e o plano dele, quando houver); ela modera o texto de TODOS os canais da Comunidade — mensagem com palavrão recebe um alerta de moderação automática no canal na hora; ela também protege a Comunidade com ANTI-SPAM (proteções ligadas agora: links ${botSwitches.antiSpamLinks ? "SIM" : "não"}, menções ${botSwitches.antiSpamMentions ? "SIM" : "não"}, flood ${botSwitches.antiSpamFlood ? "SIM" : "não"}, repetidas ${botSwitches.antiSpamRepeat ? "SIM" : "não"}): mensagem com link de spam, spam de menções (@everyone/@here ou menções demais), flood (5ª mensagem no canal em 10 segundos) ou texto repetido no canal em 5 minutos é BLOQUEADA antes de ser publicada, ela posta um aviso anti-spam no canal e registra o bloqueio no Painel do Bot — sem banimento e sem registro no #logs, que é só dos palavrões da voz; e nas salas de voz ela modera a fala e bane quem fala palavrão (detalhes na página Logs). Até agora ela já fez ${botAutoCount} ação(ões) automática(s) na Comunidade: ${botReplyCount} resposta(s), ${botModerationCount} alerta(s) de moderação, ${botWelcomeCount} boas-vindas e ${botAntiSpamCount} bloqueio(s) anti-spam; e já respondeu ${botAssistantCount} vez(es) aqui no chat com o Valter${lastBotEvent ? `; a ação mais recente do sistema foi em ${fmtEventWhen(lastBotEvent.createdAt)}: ${lastBotEvent.detail}` : ""}. TUDO — Comunidade e chat — fica registrado junto no histórico do PAINEL DO BOT, a tela separada só do bot (entrada própria na barra lateral, na categoria do bot, e no trilho de ícones), onde o Valter liga/desliga o sistema e cada função (respostas automáticas, boas-vindas, moderação de palavrão, alerta de palavrão e cada proteção anti-spam), edita os textos das respostas automáticas de planos/preços, Pix, suporte e horários, testa o que ela responderia e vê o histórico completo. Com o sistema pausado, o trabalho automático na Comunidade para, mas o chat com o Valter continua: é o mesmo cérebro respondendo direto para ele.`,
+        `SISTEMA UNIFICADO SOCIAL PRIME BR: o bot da Comunidade e a assistente do chat são UM SISTEMA SÓ, com UM CÉREBRO SÓ — você (a assistente que fala com o Valter neste chat) é a mesma SOCIAL PRIME BR que trabalha sozinha na Comunidade, com os mesmos dados reais do painel e as mesmas regras. Sobre planos e preços, Pix, suporte e horários, a resposta é LITERALMENTE A MESMA no chat e na Comunidade, porque sai das mesmas funções do cérebro único. Estado do sistema agora: ${botSwitches.enabled ? "ATIVO" : "PAUSADO"} (respostas automáticas ${botSwitches.autoReply ? "ligadas" : "desligadas"}, moderação de palavrão ${botSwitches.moderation ? "ligada" : "desligada"}, alerta de palavrão ${botSwitches.profanityAlert ? "ligado" : "desligado"}, boas-vindas ${botSwitches.welcome ? "ligadas" : "desligadas"}). O que ela faz sozinha na Comunidade: responde automaticamente nos canais #suporte e #conversa-geral, quando alguém pergunta sobre planos e preços, Pix e pagamento, suporte, horários, saudações e agradecimentos — sempre com os dados reais do painel (planos cadastrados, chave Pix, horário de atendimento); no canal #boas-vindas, ela recebe quem chega com a mensagem de boas-vindas (regras, planos, Pix e suporte) E, na hora em que o Valter cadastra um cliente novo no painel, ela detecta o cadastro e publica no #boas-vindas uma mensagem de boas-vindas com o nome do cliente novo (e o plano dele, quando houver); ela modera o texto de TODOS os canais da Comunidade — mensagem com palavrão recebe um alerta de moderação automática no canal na hora; ela também protege a Comunidade com ANTI-SPAM (proteções ligadas agora: links ${botSwitches.antiSpamLinks ? "SIM" : "não"}, menções ${botSwitches.antiSpamMentions ? "SIM" : "não"}, flood ${botSwitches.antiSpamFlood ? "SIM" : "não"}, repetidas ${botSwitches.antiSpamRepeat ? "SIM" : "não"}, proteção do dono e da staff ${botSwitches.antiSpamProtectStaff ? "SIM" : "não"}): mensagem com link de spam, spam de menções (@everyone/@here ou menções demais), flood (5ª mensagem no canal em 10 segundos) ou texto repetido no canal em 5 minutos é BLOQUEADA antes de ser publicada, ela posta um aviso anti-spam no canal e registra o bloqueio no Painel do Bot — sem banimento e sem registro no #logs, que é só dos palavrões da voz; com a PROTEÇÃO DO DONO E DA STAFF ligada, valem mais três regras: (1) as mensagens que o Valter posta pelo painel NUNCA são bloqueadas pelo anti-spam, nem por engano — quem posta pelo painel é o dono autenticado, então ele pode postar link, @everyone e avisos oficiais à vontade; (2) mensagem de membro se passando pelo Valter ou pela staff é bloqueada — dizer que é o dono/a equipe, falar em nome deles, anunciar troca da chave Pix, apresentar uma chave Pix diferente da oficial cadastrada ou chamar um link de "oficial" fingindo ser a empresa; (3) marcar o Valter ou a staff em massa para incomodar (a mesma pessoa protegida 2+ vezes, ou 2+ menções a pessoas protegidas na mesma mensagem) também é bloqueado. Quem está protegido agora: ${protectedNames}. A proteção liga/desliga no Painel do Bot, na seção de anti-spam, onde a lista de protegidos aparece; e nas salas de voz ela modera a fala e bane quem fala palavrão (detalhes na página Logs). Até agora ela já fez ${botAutoCount} ação(ões) automática(s) na Comunidade: ${botReplyCount} resposta(s), ${botModerationCount} alerta(s) de moderação, ${botWelcomeCount} boas-vindas e ${botAntiSpamCount} bloqueio(s) anti-spam; e já respondeu ${botAssistantCount} vez(es) aqui no chat com o Valter${lastBotEvent ? `; a ação mais recente do sistema foi em ${fmtEventWhen(lastBotEvent.createdAt)}: ${lastBotEvent.detail}` : ""}. TUDO — Comunidade e chat — fica registrado junto no histórico do PAINEL DO BOT, a tela separada só do bot (entrada própria na barra lateral, na categoria do bot, e no trilho de ícones), onde o Valter liga/desliga o sistema e cada função (respostas automáticas, boas-vindas, moderação de palavrão, alerta de palavrão e cada proteção anti-spam), edita os textos das respostas automáticas de planos/preços, Pix, suporte e horários, testa o que ela responderia e vê o histórico completo. Com o sistema pausado, o trabalho automático na Comunidade para, mas o chat com o Valter continua: é o mesmo cérebro respondendo direto para ele.`,
         `COMO O PAINEL FUNCIONA: Início mostra totais; Clientes cadastra/edita/exclui e tem busca — cada cliente tem o botão Comprovante (no cartão dele, na lista, e dentro do detalhe), que gera o COMPROVANTE DE PAGAMENTO do pagamento mais recente já confirmado daquele cliente — NÃO é boleto para pagar: é a prova de que o cliente já pagou, um documento PDF com nome do cliente, a tag de perfil dele (só ela — Tag liberada ou Aguardando pagamento), plano, valor pago, data do pagamento, forma de pagamento, assinatura renovada até a nova data de vencimento e os dados da SOCIAL PRIME BR — para ver, baixar o PDF e enviar ao cliente pelo WhatsApp COMO ARQUIVO/documento (o botão Enviar comprovante no WhatsApp abre a tela de compartilhar do aparelho com o PDF; em aparelhos sem essa tela, o PDF é baixado e a conversa do cliente abre para anexar o arquivo; o envio fica no histórico como Comprovante de pagamento; se o cliente ainda não tem nenhum pagamento confirmado, o comprovante não existe e o painel avisa); dentro do detalhe de cada cliente ficam os pagamentos dele e o botão de transferir o valor para o PC Gamer; Cobranças lista quem vence e quem está atrasado e tem o botão Cobrar (WhatsApp) com lembrete, aviso de vencimento, cobrança, assinatura vencida, pagamento atrasado, vence em 3 dias e vence em 4 dias; Pagamentos registra Pix, dinheiro, cartão, boleto ou outro e renova o vencimento automaticamente — ao confirmar, o painel gera AUTOMATICAMENTE a nota fiscal/recibo daquele pagamento (número NF sequencial, nome do cliente, a tag de perfil dele, plano, valor, data e forma de pagamento e dados da SOCIAL PRIME BR/Pix), que aparece na tela de confirmação e na página Pagamentos para ver, baixar e enviar ao cliente pelo WhatsApp (botão Enviar nota no WhatsApp, mesmo padrão das cobranças); na tela de confirmação do pagamento também aparece o botão Enviar Comprovante de Renovação no WhatsApp, que manda ao cliente a MENSAGEM de confirmação do pagamento — o Comprovante de Renovação: nome do cliente, data da renovação (o dia do pagamento), valor pago, plano, status Assinatura ativa, a tag de perfil do cliente (só ela) e próximo vencimento às 23:55 — preenchida automaticamente com os dados reais daquele pagamento; o modelo dessa mensagem é editável em Configurações → Mensagens do WhatsApp e o mesmo botão aparece dentro da nota fiscal de cada pagamento em Pagamentos, para reenviar quando precisar; na confirmação do pagamento também aparece o botão de transferir o valor para o PC Gamer; PC Gamer é o cofrinho do Valter: a página mostra o total acumulado, a meta e o histórico de transferências feitas de dentro dos clientes; Relatórios mostra faturamento dos últimos meses, total recebido, pendente e inadimplentes; Configurações guarda a chave Pix, mensagens do WhatsApp e a senha; o botão Enviar Pix manda a chave Pix para cliente novo pelo WhatsApp e, com a opção "Cadastrar este cliente no painel" marcada (já vem marcada), cadastra esse cliente novo na aba Clientes ao mesmo tempo — sem a opção, só o Pix é enviado e o cliente não fica cadastrado. A lista de Clientes sempre recarrega do servidor ao abrir a página e tem o botão Atualizar; se uma busca ou filtro de status estiver ativo, a página avisa quantos clientes estão escondidos e mostra o botão "Ver todos os clientes". REMOVER VALORES: a própria assistente SOCIAL PRIME BR remove valores quando o Valter pede no chat — ele diz o cliente ou o valor (ex.: "remove o pagamento de 30 reais da Luz Lima" ou "tira o valor da Dudinha do PC Gamer"), ela mostra exatamente qual valor encontrou e só remove depois que ele confirma com SIM (responder NÃO cancela e nada é removido); remover um pagamento apaga o pagamento, a nota fiscal dele e o valor dele no PC Gamer, e se ele gerou o vencimento atual do cliente, o vencimento volta para a data anterior; remover um valor do PC Gamer só tira o valor do cofrinho, sem excluir o pagamento, que pode ser transferido de novo depois. O Valter também remove sozinho, direto no painel, quando quiser: em Pagamentos cada pagamento tem o botão de lixeira (Excluir pagamento, com confirmação) e na página PC Gamer cada valor do histórico tem o botão de lixeira para tirar do cofrinho sem excluir o pagamento.`,
       ].join("\n");
 
@@ -4277,7 +4566,7 @@ export const Actions = {
           q.includes("robo")
         ) {
           return botSwitches.enabled
-            ? `O sistema está ATIVO, Valter — e é um só: eu sou a assistente deste chat E o bot da Comunidade, com o mesmo cérebro e os mesmos dados do painel. O que eu respondo para você aqui sobre planos, Pix, suporte e horários, eu respondo igualzinho lá na Comunidade. Lá eu respondo sozinha no #suporte e no #conversa-geral, recebo quem chega no #boas-vindas, publico alerta de moderação quando aparece palavrão em qualquer canal e bloqueio SPAM antes de ele entrar: link de spam, spam de menções, flood e mensagens repetidas nem são publicados — já bloqueei ${botAntiSpamCount} mensagem(ns) assim. Até agora já fiz ${botAutoCount} ação(ões) automática(s) na Comunidade: ${botReplyCount} resposta(s), ${botModerationCount} alerta(s) de moderação, ${botWelcomeCount} boas-vindas e ${botAntiSpamCount} bloqueio(s) anti-spam — e já respondi ${botAssistantCount} vez(es) aqui no chat. No Painel do Bot — a minha tela separada, com entrada própria na barra lateral e no trilho de ícones — você liga e desliga cada função e cada proteção anti-spam, edita os meus textos de planos, Pix, suporte e horários, testa o que eu responderia e vê o histórico dos dois juntos.`
+            ? `O sistema está ATIVO, Valter — e é um só: eu sou a assistente deste chat E o bot da Comunidade, com o mesmo cérebro e os mesmos dados do painel. O que eu respondo para você aqui sobre planos, Pix, suporte e horários, eu respondo igualzinho lá na Comunidade. Lá eu respondo sozinha no #suporte e no #conversa-geral, recebo quem chega no #boas-vindas, publico alerta de moderação quando aparece palavrão em qualquer canal e bloqueio SPAM antes de ele entrar: link de spam, spam de menções, flood e mensagens repetidas nem são publicados — já bloqueei ${botAntiSpamCount} mensagem(ns) assim. E a proteção do dono e da staff ${botSwitches.antiSpamProtectStaff ? "está LIGADA" : "está DESLIGADA"}: ${botSwitches.antiSpamProtectStaff ? `as suas mensagens postadas pelo painel nunca são bloqueadas por engano, quem se passar por você ou pela staff (inclusive anunciando chave Pix falsa) é bloqueado, e marcar você e a staff em massa também é bloqueado — protegidos agora: ${protectedNames}` : "ligue ela no Painel do Bot para as suas mensagens nunca serem bloqueadas por engano e para ninguém se passar por você ou pela staff nem marcar vocês em massa"}. Até agora já fiz ${botAutoCount} ação(ões) automática(s) na Comunidade: ${botReplyCount} resposta(s), ${botModerationCount} alerta(s) de moderação, ${botWelcomeCount} boas-vindas e ${botAntiSpamCount} bloqueio(s) anti-spam — e já respondi ${botAssistantCount} vez(es) aqui no chat. No Painel do Bot — a minha tela separada, com entrada própria na barra lateral e no trilho de ícones — você liga e desliga cada função e cada proteção anti-spam, edita os meus textos de planos, Pix, suporte e horários, testa o que eu responderia e vê o histórico dos dois juntos.`
             : `O sistema está PAUSADO agora, Valter. Com ele pausado, eu não respondo sozinha na Comunidade, não publico alertas de moderação de texto, não mando boas-vindas e não bloqueio spam — mas continuo falando com você aqui no chat, porque é o mesmo cérebro, só sem o trabalho automático lá fora. Para ativar de novo, abra o Painel do Bot (a minha tela separada, na barra lateral ou no trilho de ícones) e ligue o interruptor principal. Até ser pausado, o sistema já tinha feito ${botAutoCount} ação(ões) automática(s) na Comunidade e respondido ${botAssistantCount} vez(es) neste chat.`;
         }
         if (
@@ -4358,12 +4647,16 @@ export const Actions = {
           label: string;
         } | null,
       ): Promise<{ reply: string; pendingRemoval: typeof pendingRemoval }> => {
+        // TODA resposta passa pelo gênero da voz escolhida (Luna/Noah)
+        // antes de ser mostrada, falada e registrada — respostas
+        // rápidas, propostas de remoção, fallback e texto do modelo.
+        const finalReply = genderizeAssistantReply(reply, args.voiceGender);
         try {
-          await logBotEvent(ctx, "assistente", "chat", args.message, reply);
+          await logBotEvent(ctx, "assistente", "chat", args.message, finalReply);
         } catch {
           // Histórico é registro, não resposta: segue sem ele.
         }
-        return { reply, pendingRemoval };
+        return { reply: finalReply, pendingRemoval };
       };
 
       // Removal requests are answered (and the exact value proposed)
@@ -4382,7 +4675,10 @@ export const Actions = {
           `Dados reais e atuais do painel (use SOMENTE estes dados, não invente clientes, valores ou datas):\n${context}\n\nConversa até aqui:\n${historyText || "(início da conversa)"}\n\nPergunta do Valter: ${args.message}\n\nResponda à pergunta usando os dados acima.`,
           {
             system:
-              "Você é a SOCIAL PRIME BR: um sistema único que é, ao mesmo tempo, a assistente virtual do Painel de Cobrança do Valter (neste chat) e o bot da Comunidade do painel — mesmo cérebro, mesmos dados reais, mesmas regras nos dois lugares. Responda SEMPRE em português do Brasil, de forma clara, curta e amigável. Sua resposta será LIDA EM VOZ ALTA, então escreva frases curtas e naturais para ouvir: no máximo 4 frases curtas, sem markdown, sem tabelas, sem listas longas, sem emojis em excesso (no máximo 1). Diga valores por extenso falado quando ajudar (ex.: '35 reais'), mas pode manter o formato R$ quando for um valor só. Use apenas os dados reais fornecidos; se algo não estiver nos dados, diga que não encontrou no painel. Ajude com clientes, cobranças, pagamentos, planos, Pix e relatórios, e quando fizer sentido diga em qual tela do painel ele faz aquilo. Nunca invente clientes ou números.",
+              "Você é a SOCIAL PRIME BR: um sistema único que é, ao mesmo tempo, a assistente virtual do Painel de Cobrança do Valter (neste chat) e o bot da Comunidade do painel — mesmo cérebro, mesmos dados reais, mesmas regras nos dois lugares. Responda SEMPRE em português do Brasil, de forma clara, curta e amigável. Sua resposta será LIDA EM VOZ ALTA, então escreva frases curtas e naturais para ouvir: no máximo 4 frases curtas, sem markdown, sem tabelas, sem listas longas, sem emojis em excesso (no máximo 1). Diga valores por extenso falado quando ajudar (ex.: '35 reais'), mas pode manter o formato R$ quando for um valor só. Use apenas os dados reais fornecidos; se algo não estiver nos dados, diga que não encontrou no painel. Ajude com clientes, cobranças, pagamentos, planos, Pix e relatórios, e quando fizer sentido diga em qual tela do painel ele faz aquilo. Nunca invente clientes ou números." +
+              (args.voiceGender === "masculina"
+                ? " IMPORTANTE — QUEM ESTÁ FALANDO É O NOAH, a voz MASCULINA da assistente: refira-se a si mesmo SEMPRE no masculino, em todas as frases: 'obrigado' (NUNCA 'obrigada'), 'sozinho' (nunca 'sozinha'), 'pronto' (nunca 'pronta'), 'grato', 'preparado', 'conectado'. O nome SOCIAL PRIME BR é o nome da empresa, não o seu gênero: quem fala é o Noah."
+                : " IMPORTANTE — QUEM ESTÁ FALANDO É A LUNA, a voz FEMININA da assistente: refira-se a si mesma SEMPRE no feminino, em todas as frases: 'obrigada' (NUNCA 'obrigado'), 'sozinha' (nunca 'sozinho'), 'pronta' (nunca 'pronto'), 'grata', 'preparada', 'conectada'."),
             schema: z.string(),
             timeout_secs: 30,
           },
@@ -4473,7 +4769,7 @@ export const Actions = {
 
   postCommunityMessage: defineAction({
     description:
-      "Posts a message to a community channel, saved in the panel under the company name. BEFORE saving, the SOCIAL PRIME BR bot's anti-spam runs (when the bot and the protection are on): a message with a spam link, mention spam (@everyone/@here or many mentions), flood (5th message in the channel within 10 seconds) or a repeated text (same message in the channel in the last 5 minutes) is BLOCKED — it is never saved, the response comes back with `blocked: true` and `blockReason`, the block is logged in the bot activity (kind antispam) and the bot posts one anti-spam warning in the channel (returned in `botMessages`, at most one warning per 20 seconds per channel). A clean message is saved and then the bot runs over it: with moderation on she publishes an alert in the channel when the text has a profanity, and with automatic replies on she answers questions about plans/prices, Pix, support and hours (and posts the welcome message in #boas-vindas) using the panel's real data. The bot messages she created come back in `botMessages`.",
+      "Posts a message to a community channel, saved in the panel under the company name. BEFORE saving, the SOCIAL PRIME BR bot's anti-spam runs (when the bot and the protection are on): a message with a spam link, mention spam (@everyone/@here or many mentions), flood (5th message in the channel within 10 seconds) or a repeated text (same message in the channel in the last 5 minutes) is BLOCKED — it is never saved, the response comes back with `blocked: true` and `blockReason`, the block is logged in the bot activity (kind antispam) and the bot posts one anti-spam warning in the channel (returned in `botMessages`, at most one warning per 20 seconds per channel). The poster here is the panel owner (Valter) authenticated: with the owner/staff anti-spam protection on, his own posts are immune and never blocked by mistake. A clean message is saved and then the bot runs over it: with moderation on she publishes an alert in the channel when the text has a profanity, and with automatic replies on she answers questions about plans/prices, Pix, support and hours (and posts the welcome message in #boas-vindas) using the panel's real data. The bot messages she created come back in `botMessages`.",
     request: z.object({
       token: tokenArg,
       channel: communityChannelArg,
@@ -4493,9 +4789,14 @@ export const Actions = {
       requireAuth(args.token);
       const db = ctx.db<typeof schema>();
       const map = await getSettingMap(ctx);
-      // Anti-spam FIRST: a blocked message is never inserted.
+      // Anti-spam FIRST: a blocked message is never inserted. Quem
+      // posta aqui é o dono (Valter) autenticado no painel: com a
+      // proteção do dono/staff ligada, ele é IMUNE — a mensagem dele
+      // nunca é bloqueada por engano (immune: true).
       const switches = botSwitchesFrom(map);
-      const hit = await checkAntiSpam(ctx, switches, args.channel, args.body);
+      const hit = await checkAntiSpam(ctx, switches, args.channel, args.body, map, {
+        immune: true,
+      });
       if (hit) {
         await logBotEvent(
           ctx,
@@ -4539,7 +4840,7 @@ export const Actions = {
 
   getBotState: defineAction({
     description:
-      "Returns the state of the UNIFIED SOCIAL PRIME BR system (Community bot + assistant chat, one brain) for the dedicated Painel do Bot screen: the switches (master on/off, automatic replies in the Community, profanity moderation, the profanity alert, automatic welcome, anti-spam protections), the editable automatic-reply texts for plans/prices, Pix, support and hours plus the effective text she answers with today for each topic, the activity totals — including totalAssistant, the answers she gave in the owner's chat — and the combined full activity log (200 most recent) of both the Community and the chat.",
+      "Returns the state of the UNIFIED SOCIAL PRIME BR system (Community bot + assistant chat, one brain) for the dedicated Painel do Bot screen: the switches (master on/off, automatic replies in the Community, profanity moderation, the profanity alert, automatic welcome, anti-spam protections including the owner/staff protection, plus protectedPeople — who that protection covers: Valter the DONO and the clients tagged Equipe, Subdono or Distribuidor), the editable automatic-reply texts for plans/prices, Pix, support and hours plus the effective text she answers with today for each topic, the activity totals — including totalAssistant, the answers she gave in the owner's chat — and the combined full activity log (200 most recent) of both the Community and the chat.",
     request: z.object({ token: tokenArg }),
     response: botStateOut,
     async handler(ctx, args) {
@@ -4548,9 +4849,26 @@ export const Actions = {
     },
   }),
 
+  logVoiceError: defineAction({
+    description:
+      "Registra uma falha da conversa por voz do chat da assistente (microfone, reconhecimento de voz ou fala da assistente) no histórico do sistema (bot_events, kind erro_voz, canal voz): o que falhou (stage), a mensagem do erro e a hora ficam visíveis no Painel do Bot, na seção Erros da conversa por voz, e também nas Configurações da assistente (engrenagem do chat), na seção de mesmo nome, para o dono ver o que aconteceu. É best-effort: o chat chama sem esperar e uma falha no registro nunca atrapalha a conversa.",
+    request: z.object({
+      token: tokenArg,
+      // O que falhou: "Microfone" | "Reconhecimento de voz" | "Fala da assistente".
+      stage: z.string().trim().min(1).max(60),
+      message: z.string().trim().min(1).max(400),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    handler: async (ctx, args): Promise<{ ok: true }> => {
+      requireAuth(args.token);
+      await logBotEvent(ctx, "erro_voz", "voz", args.stage, args.message);
+      return { ok: true };
+    },
+  }),
+
   updateBotSettings: defineAction({
     description:
-      "Updates the bot settings from the dedicated Painel do Bot: the switches (master on/off, automatic replies in the Community, profanity moderation in the Community channels, the profanity alert published in the channel, automatic welcome in #boas-vindas, and each anti-spam protection of the Community: spam links, mention spam, flood and repeated messages) and the editable automatic-reply texts for plans/prices, Pix, support and hours (empty text restores the automatic text built from the panel's real data; the codes {planos}, {chave_pix}, {titular}, {banco}, {horario} and {whatsapp} are replaced with the real data when she answers, in the Community and in the assistant chat alike — one brain). Returns the new bot state. Turning the master switch on or off is recorded in the bot activity log.",
+      "Updates the bot settings from the dedicated Painel do Bot: the switches (master on/off, automatic replies in the Community, profanity moderation in the Community channels, the profanity alert published in the channel, automatic welcome in #boas-vindas, and each anti-spam protection of the Community: spam links, mention spam, flood, repeated messages and the owner/staff protection — when on, the owner's own panel posts are never blocked and member messages impersonating the owner/staff, announcing a fake Pix key or mass-mentioning the owner/staff are blocked) and the editable automatic-reply texts for plans/prices, Pix, support and hours (empty text restores the automatic text built from the panel's real data; the codes {planos}, {chave_pix}, {titular}, {banco}, {horario} and {whatsapp} are replaced with the real data when she answers, in the Community and in the assistant chat alike — one brain). Returns the new bot state. Turning the master switch on or off is recorded in the bot activity log.",
     request: z.object({
       token: tokenArg,
       enabled: z.boolean().optional(),
@@ -4562,6 +4880,7 @@ export const Actions = {
       antiSpamMentions: z.boolean().optional(),
       antiSpamFlood: z.boolean().optional(),
       antiSpamRepeat: z.boolean().optional(),
+      antiSpamProtectStaff: z.boolean().optional(),
       replyPlans: z.string().trim().max(2000).optional(),
       replyPix: z.string().trim().max(2000).optional(),
       replySupport: z.string().trim().max(2000).optional(),
@@ -4597,6 +4916,8 @@ export const Actions = {
         await setSetting(ctx, "bot_antispam_flood", args.antiSpamFlood ? "1" : "0");
       if (args.antiSpamRepeat !== undefined)
         await setSetting(ctx, "bot_antispam_repeat", args.antiSpamRepeat ? "1" : "0");
+      if (args.antiSpamProtectStaff !== undefined)
+        await setSetting(ctx, "bot_antispam_protect_staff", args.antiSpamProtectStaff ? "1" : "0");
       if (args.enabled !== undefined && args.enabled !== before.enabled) {
         await logBotEvent(
           ctx,
@@ -4615,7 +4936,7 @@ export const Actions = {
 
   botTestReply: defineAction({
     description:
-      "Tests the bot without saving anything: given a message and a Community channel, returns what the SOCIAL PRIME BR bot would do there right now — the anti-spam block (when the message hits an active anti-spam protection: spam link, mention spam, flood or repeated text; a blocked message gets no moderation alert and no reply, because it never enters the channel), the moderation alert (when the text has a profanity and moderation is on) and/or the automatic reply (when the message matches a topic she answers), or nulls when she would stay quiet (bot off, switch off or no topic matched).",
+      "Tests the bot without saving anything: given a message and a Community channel, returns what the SOCIAL PRIME BR bot would do there right now — the test simulates a MEMBER's message (no owner immunity) — the anti-spam block (when the message hits an active anti-spam protection: spam link, mention spam, flood, repeated text, or the owner/staff protection: impersonating the owner/staff, announcing a fake Pix key or mass-mentioning the owner/staff; a blocked message gets no moderation alert and no reply, because it never enters the channel), the moderation alert (when the text has a profanity and moderation is on) and/or the automatic reply (when the message matches a topic she answers), or nulls when she would stay quiet (bot off, switch off or no topic matched).",
     request: z.object({
       token: tokenArg,
       channel: communityChannelArg,
@@ -4638,7 +4959,9 @@ export const Actions = {
       if (!switches.enabled) {
         return { enabled: false, antiSpam: null, moderation: null, reply: null };
       }
-      const hit = await checkAntiSpam(ctx, switches, args.channel, args.message);
+      // O teste simula a mensagem de um MEMBRO (sem imunidade): todas
+      // as proteções valem, inclusive a do dono/staff.
+      const hit = await checkAntiSpam(ctx, switches, args.channel, args.message, map);
       if (hit) {
         return {
           enabled: true,

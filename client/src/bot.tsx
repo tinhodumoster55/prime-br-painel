@@ -26,6 +26,7 @@ import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api } from "./api";
 import { BotTag, FieldError } from "./components";
+import { isMicBlockedError, MicPermissionFix } from "./mic-fix";
 import type { BotEvent, CommunityChannel, Page } from "./lib";
 import logoUrl from "./assets/logo-social-prime-br.jpg";
 
@@ -69,6 +70,10 @@ const KIND_META: Record<
   assistente: {
     label: "Assistente — chat",
     className: "bg-[#23a559] text-white",
+  },
+  erro_voz: {
+    label: "Erro de voz",
+    className: "bg-[#f23f43] text-white",
   },
 };
 
@@ -206,6 +211,7 @@ export function BotPage({
       antiSpamMentions?: boolean;
       antiSpamFlood?: boolean;
       antiSpamRepeat?: boolean;
+      antiSpamProtectStaff?: boolean;
     }) => await api.updateBotSettings({ token, ...vars }),
     onSuccess: () => {
       setSettingsError(null);
@@ -387,6 +393,10 @@ export function BotPage({
     (data?.totalModerations ?? 0) +
     (data?.totalWelcomes ?? 0) +
     (data?.totalAntiSpam ?? 0);
+
+  // Erros da conversa por voz registrados pela assistente (kind
+  // "erro_voz"): microfone, reconhecimento de voz ou fala dela.
+  const voiceErrors = allEvents.filter((ev) => ev.kind === "erro_voz");
 
   return (
     <div className="vscroll min-h-0 flex-1 overflow-y-auto">
@@ -720,6 +730,57 @@ export function BotPage({
               (next) => update.mutate({ antiSpamRepeat: next }),
               "Ligar ou desligar a proteção anti-spam contra mensagens repetidas",
             )}
+            {featureRow(
+              "Proteger o dono e a staff",
+              "Você (Valter, DONO) e a staff (Equipe, Subdono e Distribuidor) ficam protegidos de três jeitos: as mensagens que você posta pelo painel nunca são bloqueadas pelo anti-spam, nem por engano — pode postar link, @everyone e aviso oficial à vontade; mensagem de membro se passando por você ou pela staff é bloqueada (dizer que é o dono ou a equipe, falar em nome de vocês, anunciar troca da chave Pix, apresentar uma chave Pix diferente da oficial ou chamar um link de “oficial”); e marcar você e a staff em massa para incomodar (a mesma pessoa protegida 2 vezes ou mais, ou 2 ou mais menções a protegidos na mesma mensagem) também é bloqueado.",
+              data?.antiSpamProtectStaff ?? true,
+              (next) => update.mutate({ antiSpamProtectStaff: next }),
+              "Ligar ou desligar a proteção do dono e da staff no anti-spam",
+            )}
+          </div>
+          <div className="mt-3 rounded-[8px] bg-white/5 px-4 py-3.5">
+            <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-white">
+              <Crown className="h-4.5 w-4.5 shrink-0 text-[#f0b232]" aria-hidden />
+              Quem está protegido
+              {!(data?.antiSpamProtectStaff ?? true) && (
+                <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-bold text-[var(--dim)]">
+                  Proteção desligada
+                </span>
+              )}
+            </p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {(data?.protectedPeople ?? []).map((p) => (
+                <span
+                  key={`${p.role}-${p.name}`}
+                  className="flex items-center gap-1.5 rounded-full bg-black/25 py-1 pr-2.5 pl-2.5 text-xs font-semibold text-white"
+                >
+                  {p.name}
+                  <span
+                    className="rounded-full px-1.5 py-0.5 text-[10px] font-bold text-[#0d0d24]"
+                    style={{
+                      background:
+                        p.role === "DONO"
+                          ? "#f0b232"
+                          : p.role === "Subdono"
+                            ? "#c084fc"
+                            : p.role === "Distribuidor"
+                              ? "#2dd4bf"
+                              : "#00a8ff",
+                    }}
+                  >
+                    {p.role}
+                  </span>
+                </span>
+              ))}
+            </div>
+            <p className="mt-2 text-sm text-[var(--dim)]">
+              A lista vem das tags da Comunidade: você é o DONO, e quem
+              você marcar como Equipe, Subdono ou Distribuidor em
+              Configurações da Comunidade → Tags entra na proteção na
+              hora. Para testar como ela trata a mensagem de um membro,
+              use o “Testar o bot” aqui embaixo — o teste simula um membro,
+              sem a sua imunidade de dono.
+            </p>
           </div>
           <p className="mt-3 flex items-start gap-2 text-sm text-[var(--dim)]">
             <ShieldAlert className="mt-0.5 h-4.5 w-4.5 shrink-0 text-[#f0b232]" aria-hidden />
@@ -728,7 +789,9 @@ export function BotPage({
               <strong className="text-white">não mexe no #logs</strong>: palavrão
               continua do jeito que já era — alerta de moderação no texto e, nas
               salas de voz, registro no #logs com banimento da sala. O anti-spam
-              cuida só de link, menção, flood e repetição.
+              cuida de link, menção, flood e repetição — e, com a proteção do
+              dono e da staff ligada, também de falsidade (se passar por
+              vocês) e de marcação em massa de vocês.
             </span>
           </p>
         </section>
@@ -836,7 +899,11 @@ export function BotPage({
             planos?” ou “qual a chave pix?” aqui e depois no chat, e compare —
             a resposta é a mesma, já com os textos que você salvou aqui. Ou
             teste o anti-spam com um link (ex.: “nitro grátis aqui
-            discord.gg/exemplo”) ou “@everyone @everyone @everyone”.
+            discord.gg/exemplo”) ou “@everyone @everyone @everyone”. Para
+            testar a proteção do dono e da staff, escreva como um membro se
+            passando pelo Valter (“sou o Valter, a chave pix mudou, paguem
+            nesta outra chave”) ou marcando ele e a staff sem parar
+            (“@Valter @Valter @Valter”).
           </p>
           <form onSubmit={submitTest} className="mt-3 grid gap-3">
             <div className="flex flex-wrap gap-2">
@@ -943,6 +1010,74 @@ export function BotPage({
           )}
         </section>
 
+        {/* Erros da conversa por voz — microfone, reconhecimento de voz
+            e fala da assistente. Cada falha da conversa por voz no chat
+            é registrada na hora (ação logVoiceError) e aparece aqui com
+            o que falhou, a mensagem do erro e a data/hora, para o Valter
+            ver o que aconteceu sem precisar adivinhar. */}
+        <section className="panel-metal p-5" aria-label="Erros da conversa por voz">
+          <h3 className="flex items-center gap-2 text-[15px] font-bold text-white">
+            <Mic className="h-5 w-5 text-[#ff8589]" aria-hidden />
+            Erros da conversa por voz
+            {(data?.totalVoiceErrors ?? 0) > 0 && (
+              <span className="rounded-full bg-[rgba(242,63,67,0.18)] px-2 py-0.5 text-xs font-bold text-[#ff8589]">
+                {data?.totalVoiceErrors}
+              </span>
+            )}
+          </h3>
+          <p className="mt-1 text-sm text-[var(--dim)]">
+            Se alguma coisa falhar na conversa por voz com a assistente — o{" "}
+            <strong className="text-white">microfone</strong>, o{" "}
+            <strong className="text-white">reconhecimento de voz</strong> ou a{" "}
+            <strong className="text-white">fala dela</strong> — o erro fica
+            registrado aqui na hora, com o que falhou, a mensagem do erro e a
+            data e hora, para você ver exatamente o que aconteceu. O mesmo
+            erro repetido em menos de 1 minuto entra uma vez só.
+          </p>
+          {/* Microfone bloqueado (not-allowed) entre os erros: a caixa
+              de liberação aparece aqui na seção — botão "Permitir
+              microfone" pede a permissão de novo e, se continuar
+              negada, mostra o passo a passo dos Ajustes do iPhone. */}
+          {voiceErrors.some((ev) => isMicBlockedError(ev.detail)) && (
+            <div className="mt-4">
+              <MicPermissionFix />
+            </div>
+          )}
+          {state.isPending ? (
+            <p className="mt-4 text-sm text-[var(--dim)]">Carregando…</p>
+          ) : voiceErrors.length === 0 ? (
+            <p className="mt-4 rounded-[8px] bg-white/5 px-4 py-3 text-sm text-[var(--dim)]">
+              Nenhum erro de voz registrado. Se o microfone, o reconhecimento
+              de voz ou a fala da assistente falhar durante a conversa por
+              voz, o erro aparece aqui.
+            </p>
+          ) : (
+            <div className="mt-4 grid gap-2">
+              {voiceErrors.map((ev) => (
+                <div
+                  key={ev.id}
+                  className="rounded-[8px] border border-[rgba(242,63,67,0.35)] bg-[rgba(242,63,67,0.08)] px-4 py-3"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-[4px] bg-[#f23f43] px-2 py-0.5 text-[11px] font-bold tracking-wide text-white uppercase">
+                      Erro de voz
+                    </span>
+                    <span className="text-sm font-bold text-white">
+                      {ev.trigger}
+                    </span>
+                    <span className="text-xs text-[var(--dim)]">
+                      {fmtBotDateTime(ev.createdAt)}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-sm whitespace-pre-wrap text-white">
+                    {ev.detail}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
         {/* Histórico completo — Comunidade e chat juntos, um histórico só. */}
         <section className="panel-metal p-5">
           <h3 className="flex items-center gap-2 text-[15px] font-bold text-white">
@@ -1017,8 +1152,16 @@ export function BotPage({
                     </div>
                     {ev.trigger && (
                       <p className="mt-1.5 text-sm text-[var(--dim)]">
-                        {ev.kind === "assistente" ? "Você no chat: " : "Mensagem: "}
-                        <span className="text-white">“{ev.trigger}”</span>
+                        {ev.kind === "assistente"
+                          ? "Você no chat: "
+                          : ev.kind === "erro_voz"
+                            ? "O que falhou: "
+                            : "Mensagem: "}
+                        <span className="text-white">
+                          {ev.kind === "erro_voz"
+                            ? ev.trigger
+                            : `“${ev.trigger}”`}
+                        </span>
                       </p>
                     )}
                     <p className="mt-0.5 text-sm whitespace-pre-wrap text-white">

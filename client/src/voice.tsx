@@ -905,11 +905,11 @@ export function VoiceChannelList({ token }: { token: string }) {
   });
   const bans = voiceState.data?.bans ?? [];
   return (
-    <div className="pt-5">
-      <p className="flex items-center gap-[2px] px-0 text-[11px] font-bold tracking-[0.02em] uppercase" style={{ color: C.muted }}>
-        <ChevronDown className="h-3 w-3" aria-hidden /> Canais de voz
+    <div className="mt-7">
+      <p className="flex items-center gap-1 py-0.5 pl-2.5 text-[15px] font-medium" style={{ color: C.dim }}>
+        Canais de voz <ChevronDown className="h-4 w-4" aria-hidden />
       </p>
-      <div className="mt-1 grid gap-[2px]">
+      <div className="mt-1.5 grid gap-1">
         {VOICE_CHANNEL_LIST.map((v) => {
           const isOpen = open === v.id;
           const banCount = bans.filter((b) => b.channel === v.id).length;
@@ -919,11 +919,11 @@ export function VoiceChannelList({ token }: { token: string }) {
                 type="button"
                 onClick={() => setOpen(isOpen ? null : v.id)}
                 aria-expanded={isOpen}
-                className="flex w-full items-center gap-1.5 rounded-[4px] px-2 py-[5px] text-left hover:bg-[#2c2c55]"
+                className="flex w-full items-center gap-2 rounded-[10px] px-2.5 py-2 text-left hover:bg-[#2c2c55]"
                 style={{ color: isOpen ? "#fff" : C.dim, background: isOpen ? C.active : undefined }}
               >
-                <Volume2 className="h-5 w-5 shrink-0" style={{ color: C.muted }} aria-hidden />
-                <span className="flex-1 truncate text-[15px]">{v.label}</span>
+                <Volume2 className="h-6 w-6 shrink-0" style={{ color: C.muted }} aria-hidden />
+                <span className="flex-1 truncate text-[16px]">{v.label}</span>
                 {banCount > 0 && (
                   <span className="flex items-center gap-1 rounded-full bg-[#f23f43]/20 px-1.5 py-0.5 text-[11px] font-bold text-[#ff8589]">
                     <Ban className="h-3 w-3" aria-hidden /> {banCount}

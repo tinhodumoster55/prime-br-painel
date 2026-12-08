@@ -37,6 +37,7 @@ import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api } from "./api";
 import { BotTag } from "./components";
+import { isMicBlockedError, MicPermissionFix } from "./mic-fix";
 import logoUrl from "./assets/logo-social-prime-br.jpg";
 
 const FIELDS = actionFields<typeof Actions>();
@@ -169,6 +170,16 @@ function timeLabel(ts: number): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+// Data e hora completas de um erro de voz registrado (o servidor manda
+// ISO): mesmo formato da seção "Erros da conversa por voz" do Painel do
+// Bot — DD/MM/AAAA às HH:MM:SS.
+function voiceErrorDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const p2 = (n: number) => String(n).padStart(2, "0");
+  return `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()} às ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -497,7 +508,18 @@ export function speakPtBR(text: string, onEnd?: () => void) {
         onEnd();
       };
       utter.onend = done;
-      utter.onerror = done;
+      utter.onerror = (e) => {
+        // "interrupted"/"canceled" são rotina (uma fala nova corta a
+        // anterior); qualquer outro erro é falha de verdade e entra no
+        // registro de erros da conversa por voz do Painel do Bot.
+        if (e.error !== "interrupted" && e.error !== "canceled") {
+          reportVoiceError(
+            "Fala da assistente",
+            `A voz do aparelho falhou ao ler a resposta (erro do navegador: ${e.error}).`,
+          );
+        }
+        done();
+      };
       // Safety net: if the browser never fires onend/onerror (a known
       // speechSynthesis quirk), resume the conversation after an estimate
       // based on the spoken length (~14 chars/second, capped).
@@ -667,6 +689,10 @@ export async function speakWithPanelVoice(
         // the next tap replays the silent unlock clip instead of
         // trusting the stale flag.
         panelAudioUnlocked = false;
+        reportVoiceError(
+          "Fala da assistente",
+          "O aparelho bloqueou a reprodução do áudio da resposta gerada pelo painel; a resposta foi lida com a voz do aparelho.",
+        );
         if (seq === speakSeq) {
           onFallback?.();
           speakPtBR(text, onEnd);
@@ -699,7 +725,11 @@ export async function speakWithPanelVoice(
     }
     audioUrlCache.set(cacheKey, url);
     playUrl(url);
-  } catch {
+  } catch (e) {
+    reportVoiceError(
+      "Fala da assistente",
+      `A geração da voz do painel falhou (${e instanceof Error ? e.message : "erro desconhecido"}); a resposta foi lida com a voz do aparelho.`,
+    );
     // Cooldown, not a permanent latch (see panelVoiceRetryAt): the next
     // replies use the device voice for a minute, then the panel voice
     // is tried again — a single transient failure must never mute the
@@ -764,6 +794,71 @@ export function stopSpeaking() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Registro de erros da conversa por voz (pedido do Valter)
+//
+// Quando algo falha na conversa por voz — o microfone, o reconhecimento
+// de voz ou a fala dela — o erro NÃO some em silêncio: ele é registrado
+// no servidor (ação logVoiceError → histórico do sistema, kind
+// "erro_voz") e aparece no Painel do Bot, na seção "Erros da conversa
+// por voz", com O QUE falhou, a mensagem do erro e a data/hora, para o
+// Valter ver o que aconteceu. O registro é best-effort e sem espera
+// (nunca trava a conversa), e o mesmo erro repetido em menos de 1
+// minuto é registrado uma vez só — o ciclo de recuperação do
+// reconhecimento tentaria o mesmo erro dezenas de vezes e inundaria o
+// registro sem acrescentar informação.
+// ---------------------------------------------------------------------------
+
+let voiceErrorToken: string | null = null;
+const voiceErrorDedupe = new Map<string, number>();
+
+export function reportVoiceError(stage: string, message: string) {
+  const token = voiceErrorToken;
+  if (!token) return;
+  const key = `${stage}|${message}`;
+  const now = Date.now();
+  if (now - (voiceErrorDedupe.get(key) ?? 0) < 60_000) return;
+  voiceErrorDedupe.set(key, now);
+  void api.logVoiceError({ token, stage, message }).catch(() => undefined);
+}
+
+// Espelho local da regra de gênero do servidor (genderizeAssistantReply
+// em actions.ts): as respostas geradas AQUI no chat (confirmações de
+// remoção, por exemplo) também saem no gênero da voz escolhida —
+// obrigado/sozinho/pronto com o Noah, obrigada/sozinha/pronta com a
+// Luna — faladas e escritas.
+const GENDER_PAIRS_LOCAL: [string, string][] = [
+  ["obrigada", "obrigado"],
+  ["sozinha", "sozinho"],
+  ["pronta", "pronto"],
+  ["grata", "grato"],
+  ["preparada", "preparado"],
+  ["conectada", "conectado"],
+  ["ocupada", "ocupado"],
+  ["cansada", "cansado"],
+  ["satisfeita", "satisfeito"],
+  ["atenta", "atento"],
+  ["animada", "animado"],
+];
+
+function genderizeLocalText(text: string): string {
+  const gender = currentVoiceGender;
+  let out = text;
+  for (const [fem, masc] of GENDER_PAIRS_LOCAL) {
+    const from = gender === "masculina" ? fem : masc;
+    const to = gender === "masculina" ? masc : fem;
+    out = out.replace(
+      new RegExp(`(?<![\\p{L}])${from}(?![\\p{L}])`, "giu"),
+      (m) =>
+        m.charAt(0) === m.charAt(0).toUpperCase() &&
+        m.charAt(0) !== m.charAt(0).toLowerCase()
+          ? to.charAt(0).toUpperCase() + to.slice(1)
+          : to,
+    );
+  }
+  return out;
+}
+
 // Minimal typing for the Web Speech recognition API (not in TS DOM lib).
 type SRResultItem = {
   isFinal: boolean;
@@ -782,6 +877,7 @@ type SpeechRecognitionLike = {
   start: () => void;
   stop: () => void;
   abort: () => void;
+  onstart: (() => void) | null;
   onresult: ((e: SRResultEvent) => void) | null;
   onend: (() => void) | null;
   onerror: ((e: { error: string }) => void) | null;
@@ -795,6 +891,24 @@ function getRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
   return ctor ?? null;
 }
 
+// iPhone/iPad detection for the recognizer quirks: Apple's
+// webkitSpeechRecognition does not honor `continuous` (sessions end per
+// utterance and must be relaunched), and right after spoken audio plays
+// it needs the audio session handed back from playback to record before
+// a new session can really begin — the recovery loop in
+// launchConvoRecognizer is built around both facts.
+function isIOSLike(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent ?? "";
+  if (/iPhone|iPad|iPod/.test(ua)) return true;
+  // iPadOS 13+ introduces itself as a Mac; touch gives it away.
+  return (
+    ua.includes("Macintosh") &&
+    typeof document !== "undefined" &&
+    "ontouchend" in document
+  );
+}
+
 type ConvoPhase = "ouvindo" | "pensando" | "falando";
 
 // Onda sonora da central (visual da referência): fileira de barras em
@@ -805,6 +919,24 @@ type ConvoPhase = "ouvindo" | "pensando" | "falando";
 // reconhecedor de voz já está com ele), as barras seguem na animação
 // CSS — a onda nunca fica morta. Em "falando" a animação CSS acompanha
 // a fala dela; em "pensando"/"off" as barras ficam baixas e calmas.
+//
+// NO IPHONE A ONDA NUNCA ABRE O MICROFONE (a causa real do "microfone
+// morre depois da primeira resposta"): o iPhone tem UMA sessão de
+// captura de áudio só, disputada por getUserMedia e pelo reconhecimento
+// de voz. Na primeira fala o reconhecedor largava na frente (ele é
+// iniciado no mesmo instante em que o chat abre, antes de o
+// getUserMedia da onda resolver) e ouvia normal. Mas em TODA retomada
+// depois da resposta dela, a fase volta para "ouvindo" e o efeito da
+// onda pede o microfone NA HORA, enquanto o reconhecedor só religa
+// ~450ms depois (a pausa que deixa a sessão de áudio sair do modo
+// reprodução) — a onda ganhava a corrida, segurava o microfone pela
+// fase inteira, e cada sessão nova do reconhecedor nascia surda:
+// começava, não ouvia nada e nunca mais voltava a ouvir o Valter. As
+// correções anteriores só trocavam a estratégia de religar o
+// reconhecedor; o concorrente pelo microfone continuava lá. Agora, no
+// iOS, quem usa o microfone na conversa é SÓ o reconhecedor — a onda é
+// enfeite e segue na animação CSS, exatamente o reserva que ela já
+// tinha para quando o segundo acesso ao microfone é recusado.
 const WAVE_BARS = 30;
 const WAVE_PATTERN = Array.from({ length: WAVE_BARS }, (_, i) => {
   const t = i / (WAVE_BARS - 1);
@@ -824,6 +956,11 @@ function VoiceWave({ mode }: { mode: ConvoPhase | "off" }) {
 
   useEffect(() => {
     if (mode !== "ouvindo") return;
+    // iPhone/iPad: a onda NÃO abre o microfone (ver a nota acima) —
+    // a animação CSS assume e o reconhecedor fica dono sozinho da
+    // captura, que é o que faz a conversa continuar ouvindo depois
+    // de cada resposta dela.
+    if (isIOSLike()) return;
     let cancelled = false;
     let raf = 0;
     let stream: MediaStream | null = null;
@@ -957,6 +1094,10 @@ export function Assistant({
   };
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Microfone bloqueado pelo navegador (erro not-allowed): enquanto
+  // estiver bloqueado, o cartão de voz mostra a caixa de liberação
+  // (botão "Permitir microfone" + passo a passo dos Ajustes).
+  const [micBlocked, setMicBlocked] = useState(false);
   // Histórico de conversas: a lista de conversas anteriores guardadas
   // neste aparelho, se a tela de histórico está aberta, e as confirmações
   // pendentes (limpar a conversa atual / apagar uma conversa guardada).
@@ -1004,6 +1145,26 @@ export function Assistant({
       .filter((n) => n.length >= 3);
     return [...new Set(names)].sort((a, b) => b.length - a.length);
   }, [clientsQuery.data]);
+  // Erros da conversa por voz — o MESMO registro do Painel do Bot
+  // (bot_events, kind "erro_voz", via getBotState), mostrado também aqui
+  // nas Configurações da assistente a pedido do Valter: se o microfone,
+  // o reconhecimento de voz ou a fala dela falhar, o erro aparece nesta
+  // tela com o que falhou, a mensagem e a data/hora. A consulta só roda
+  // com as configurações abertas, para a lista estar fresca na hora em
+  // que ele vai olhar.
+  const botStateQuery = useQuery({
+    queryKey: ["botState", token],
+    queryFn: () => api.getBotState({ token }),
+    enabled: open && showSettings,
+  });
+  const voiceErrors = useMemo(
+    () =>
+      (botStateQuery.data?.events ?? []).filter(
+        (ev) => ev.kind === "erro_voz",
+      ),
+    [botStateQuery.data],
+  );
+  const totalVoiceErrors = botStateQuery.data?.totalVoiceErrors ?? 0;
   // Persiste a conversa atual e o histórico a cada mudança.
   useEffect(() => {
     saveJson(CURRENT_CONVO_KEY, messages);
@@ -1055,6 +1216,12 @@ export function Assistant({
   };
   const voiceOnRef = useRef(voiceOn);
   voiceOnRef.current = voiceOn;
+  // Espelho do chat aberto/fechado para os caminhos assíncronos (o
+  // pedido de permissão do microfone ao abrir): se o Valter fechar o
+  // chat enquanto a caixa de permissão do navegador está na tela, a
+  // resposta dela não pode ligar a conversa com o chat fechado.
+  const openRef = useRef(open);
+  openRef.current = open;
   // Conversation-mode refs: the recognizer callbacks are registered once and
   // must read live values, never stale state.
   const inConvoRef = useRef(false);
@@ -1062,7 +1229,31 @@ export function Assistant({
   const convoRecogRef = useRef<SpeechRecognitionLike | null>(null);
   const convoRestartRef = useRef<number | null>(null);
   const convoSendRef = useRef<(text: string) => void>(() => undefined);
+  // Builds a FRESH conversation recognizer and starts it (assigned where
+  // launchConvoRecognizer is defined, further down). The resume path and
+  // the onend restart go through this ref: a stopped SpeechRecognition
+  // instance is never restarted in place — see launchConvoRecognizer.
+  const launchConvoRef = useRef<() => void>(() => undefined);
+  // Schedules a fresh recognizer launch after a delay (assigned where
+  // scheduleConvoRelaunch is defined, further down). Every recovery path
+  // — resume after she speaks, a session that ended, a session that
+  // never began, a start() that threw — funnels through it, so retries
+  // replace each other instead of piling up.
+  const convoRelaunchRef = useRef<(delayMs: number) => void>(() => undefined);
+  // Consecutive listening sessions that ended without hearing a single
+  // word. Right after she speaks, iOS kills the first sessions while
+  // the audio session flips back from playback to record; the streak
+  // grows the wait between relaunches (250ms → 2s) until one session
+  // sticks, and resets as soon as any session hears Valter.
+  const convoDryStreakRef = useRef(0);
   const speechSupported = getRecognitionCtor() !== null;
+
+  // O registrador de erros de voz (reportVoiceError) é de módulo e não
+  // conhece o token; o componente entrega o token a ele aqui, para as
+  // falhas de microfone/reconhecimento/fala irem para o Painel do Bot.
+  useEffect(() => {
+    voiceErrorToken = token;
+  }, [token]);
 
   // Load the device voices as soon as the browser provides them, and
   // keep the selector's "which voice will speak" line up to date.
@@ -1131,9 +1322,13 @@ export function Assistant({
       // Abrir o chat volta sempre para o fim da conversa atual.
       stickRef.current = true;
       setShowJumpBtn(false);
-      // Opening the chat starts the voice conversation BY ITSELF: she
-      // begins listening right away — Valter never taps a microphone.
-      startConversation();
+      // Opening the chat asks for the microphone permission RIGHT AWAY
+      // (requestMicOnOpen): the browser's permission prompt appears as
+      // soon as the assistant opens — Valter never has to activate the
+      // voice conversation first. Granted → the voice conversation
+      // starts liberated; denied → the "Microfone bloqueado" box shows
+      // with the "Permitir microfone" button and the step-by-step.
+      void requestMicOnOpen();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open ]);
@@ -1244,18 +1439,33 @@ export function Assistant({
 
   // After she finishes speaking a reply inside the voice conversation, she
   // goes back to listening on her own — the talk loop never needs a tap.
+  // She does NOT restart the recognizer that was stopped for the reply:
+  // she launches a fresh one (launchConvoRecognizer, via launchConvoRef).
+  // Restarting the SAME stopped instance is what broke the loop: on iOS
+  // Safari/WKWebView a stopped SpeechRecognition often accepts start()
+  // silently but never listens again (or throws), and since it never
+  // starts, no onend ever fires to retry — the microphone stayed dead
+  // after her first reply until the page was reloaded. A fresh instance
+  // is exactly the state the first, working turn starts from, so every
+  // turn now begins from that same known-good state.
+  //
+  // The relaunch is also DELAYED (~450ms), not fired in the same instant
+  // the reply audio ends: the previous fix relaunched synchronously from
+  // the audio element's ended callback, while the iPhone's audio session
+  // was still in PLAYBACK mode — the recognizer started into a session
+  // that was not ready to record, iOS killed it immediately, and its
+  // onend then restarted that same instance in place (the zombie above).
+  // The settle beat lets iOS hand the audio session back to record mode;
+  // if a session still comes up dead, launchConvoRecognizer's own
+  // recovery (fresh instance on every end + never-began watchdog +
+  // growing retry delays) keeps rebuilding until one sticks.
   const resumeConvoListening = useCallback(() => {
     if (!inConvoRef.current) return;
     convoPhaseRef.current = "ouvindo";
     setConvoPhase("ouvindo");
     setLiveHeard("");
-    const rec = convoRecogRef.current;
-    if (!rec) return;
-    try {
-      rec.start();
-    } catch {
-      // Already running: onend's restart timer will pick it up.
-    }
+    convoDryStreakRef.current = 0;
+    convoRelaunchRef.current(450);
   }, []);
 
   // If a previous reply is still being typed, finish it instantly so a
@@ -1341,7 +1551,13 @@ export function Assistant({
 
   const ask = useMutation({
     mutationFn: async (payload: { message: string; history: { role: "user" | "assistant"; content: string }[] }) =>
-      await api.askAssistant({ token, message: payload.message, history: payload.history }),
+      await api.askAssistant({
+        token,
+        message: payload.message,
+        history: payload.history,
+        // A gramática da resposta acompanha a voz escolhida (Luna/Noah).
+        voiceGender: currentVoiceGender,
+      }),
     onSuccess: (res) => {
       const text = res.reply;
       // If she proposed removing a value, keep the proposal: the chat
@@ -1384,7 +1600,10 @@ export function Assistant({
   // askAssistant reply (voice-conversation loop included). Used by the
   // removal flow, whose answers are produced locally after the delete
   // action runs — askAssistant itself never deletes anything.
-  const assistantSay = (text: string) => {
+  const assistantSay = (rawText: string) => {
+    // Resposta gerada aqui no chat: sai no gênero da voz escolhida,
+    // igual às que vêm do servidor (ver genderizeLocalText).
+    const text = genderizeLocalText(rawText);
     if (inConvoRef.current) {
       convoPhaseRef.current = "falando";
       setConvoPhase("falando");
@@ -1641,6 +1860,7 @@ export function Assistant({
     }
     const rec = convoRecogRef.current;
     if (rec) {
+      rec.onstart = null;
       rec.onresult = null;
       rec.onend = null;
       rec.onerror = null;
@@ -1652,6 +1872,22 @@ export function Assistant({
       convoRecogRef.current = null;
     }
   };
+
+  // Schedules ONE relaunch of the conversation recognizer after a delay,
+  // replacing any pending one. The relaunch always builds a FRESH
+  // instance (launchConvoRecognizer): a SpeechRecognition instance is
+  // never restarted in place anywhere in the conversation loop.
+  const scheduleConvoRelaunch = (delayMs: number) => {
+    if (convoRestartRef.current) {
+      window.clearTimeout(convoRestartRef.current);
+    }
+    convoRestartRef.current = window.setTimeout(() => {
+      convoRestartRef.current = null;
+      if (!inConvoRef.current || convoPhaseRef.current !== "ouvindo") return;
+      launchConvoRef.current();
+    }, delayMs);
+  };
+  convoRelaunchRef.current = scheduleConvoRelaunch;
 
   const endConversation = () => {
     inConvoRef.current = false;
@@ -1676,27 +1912,65 @@ export function Assistant({
     [],
   );
 
-  const startConversation = () => {
+  // Builds a BRAND-NEW recognizer with every handler wired and starts
+  // it, discarding the previous instance first. Every listening turn —
+  // the first one and every resumption after she speaks — goes through
+  // here, so each turn starts from a fresh instance: reusing a stopped
+  // SpeechRecognition is unreliable (notably on iOS Safari/WKWebView,
+  // where start() on an ended instance can throw or silently never
+  // listen again, with no onend ever firing to retry), and that reuse
+  // was exactly what killed the microphone after her first reply.
+  //
+  // Recovery is built in, because on the iPhone the first session after
+  // a spoken reply routinely comes up dead while the audio session is
+  // still flipping from playback back to record:
+  //  - onend NEVER restarts this instance in place (the old code did,
+  //    and the restarted instance is the zombie that accepts start()
+  //    and then never hears and never ends again). It schedules a
+  //    FRESH launch instead, waiting longer after each "dry" session —
+  //    one that ended without hearing a word (250ms → 500ms → 1s →
+  //    2s) — until a session sticks.
+  //  - a watchdog checks ~1.8s after start(): if the session never
+  //    actually began (no onstart, no result, no error, no end — the
+  //    purest form of the iOS post-speech wedge), the instance is torn
+  //    down and a fresh one is launched. Silence while a session IS
+  //    live is legitimate and never triggers it: onstart marks the
+  //    session as begun.
+  //  - if start() itself throws (the previous session is still being
+  //    torn down), a fresh launch is retried shortly instead of giving
+  //    up on the spot.
+  // On iOS, `continuous` stays OFF: Apple's recognizer does not honor
+  // it — sessions end per utterance and the relaunch loop above is what
+  // keeps her listening, the pattern that actually works there.
+  const launchConvoRecognizer = () => {
     const Ctor = getRecognitionCtor();
-    if (!Ctor) {
-      setError(
-        "Este navegador não permite conversar por voz aqui. Escreva sua pergunta aqui embaixo.",
-      );
-      return;
-    }
-    setError(null);
-    stopSpeaking();
-    // Conversation replies are always spoken, whatever the voice toggle says.
-    primeSpeech();
-
+    if (!Ctor) return;
+    // Drop the previous instance completely: handlers are nulled BEFORE
+    // abort() so its pending onend can never schedule a stray restart
+    // that would fight the new instance.
+    stopConvoRecognizer();
     const rec = new Ctor();
     rec.lang = "pt-BR";
-    rec.continuous = true;
+    rec.continuous = !isIOSLike();
     rec.interimResults = true;
+    // This session's health, read by its own handlers and the watchdog:
+    // began = onstart (or a first result) proved the session is really
+    // capturing; heard = it produced at least one result; ended = an
+    // error/end already closed it (a relaunch is already scheduled).
+    const health = { began: false, heard: false, ended: false, beganAt: 0 };
+    rec.onstart = () => {
+      health.began = true;
+      health.beganAt = Date.now();
+    };
     rec.onresult = (ev) => {
       // She only listens while waiting for Valter — never while she is
       // thinking or speaking, so her own voice is never taken as a question.
       if (!inConvoRef.current || convoPhaseRef.current !== "ouvindo") return;
+      // A result is proof of life even if onstart was never delivered.
+      health.began = true;
+      if (!health.beganAt) health.beganAt = Date.now();
+      health.heard = true;
+      convoDryStreakRef.current = 0;
       let interim = "";
       let finals = "";
       for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
@@ -1723,41 +1997,183 @@ export function Assistant({
     rec.onerror = (ev) => {
       if (!inConvoRef.current) return;
       if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+        health.ended = true;
+        reportVoiceError(
+          "Microfone",
+          `O navegador bloqueou o microfone da conversa por voz (erro: ${ev.error}) — a permissão de microfone foi negada.`,
+        );
         endConversation();
+        // A caixa de liberação aparece no cartão de voz: botão
+        // "Permitir microfone" pede a permissão de novo na hora e, se
+        // continuar negada, mostra o passo a passo dos Ajustes.
+        setMicBlocked(true);
         setError(
-          "O navegador bloqueou o microfone. Libere o microfone nas permissões do navegador, feche o chat e abra de novo — eu volto a te ouvir sozinha.",
+          "O navegador bloqueou o microfone. Toque em “Permitir microfone” aqui embaixo para liberar — eu volto a te ouvir sozinha.",
         );
       } else if (ev.error === "audio-capture") {
+        health.ended = true;
+        reportVoiceError(
+          "Microfone",
+          "O reconhecimento de voz não conseguiu acessar o microfone do aparelho (erro: audio-capture).",
+        );
         endConversation();
         setError(
           "Não consegui acessar o microfone para te ouvir. Confira o microfone do aparelho e tente de novo.",
         );
+      } else if (ev.error === "network") {
+        // Não encerra a conversa (o onend religa uma sessão nova), mas
+        // a falha fica registrada para o Valter ver no Painel do Bot.
+        reportVoiceError(
+          "Reconhecimento de voz",
+          "Falha de rede no reconhecimento de voz (erro: network) — a sessão foi refeita sozinha.",
+        );
       }
-      // "no-speech" / "aborted" are routine: onend restarts the recognizer.
+      // "no-speech" / "aborted" / "network" are routine here — right
+      // after she speaks, iOS aborts the first sessions while the audio
+      // session flips back to record. onend follows and relaunches a
+      // fresh instance; nothing here gives up on the conversation.
     };
     rec.onend = () => {
+      health.ended = true;
       if (!inConvoRef.current || convoPhaseRef.current !== "ouvindo") return;
-      if (convoRestartRef.current) window.clearTimeout(convoRestartRef.current);
-      convoRestartRef.current = window.setTimeout(() => {
-        if (!inConvoRef.current || convoPhaseRef.current !== "ouvindo") return;
-        try {
-          rec.start();
-        } catch {
-          // already running
-        }
-      }, 250);
+      // NEVER rec.start() on this same instance (see the note above):
+      // relaunch FRESH. A session that ended dry — heard nothing, or
+      // died within a few seconds of beginning — grows the wait before
+      // the next attempt, so a wedged audio session gets time to
+      // recover instead of a tight loop of dead sessions.
+      const livedMs = health.beganAt ? Date.now() - health.beganAt : 0;
+      if (!health.heard && livedMs < 4000) {
+        convoDryStreakRef.current = Math.min(
+          convoDryStreakRef.current + 1,
+          4,
+        );
+      } else if (health.heard) {
+        convoDryStreakRef.current = 0;
+      }
+      const delay = Math.min(
+        2000,
+        250 * 2 ** convoDryStreakRef.current,
+      );
+      scheduleConvoRelaunch(delay);
     };
     convoRecogRef.current = rec;
+    try {
+      rec.start();
+    } catch {
+      // A fresh instance refusing to start (iOS is still tearing the
+      // previous session down): retry with another fresh one shortly
+      // instead of leaving the conversation deaf.
+      reportVoiceError(
+        "Reconhecimento de voz",
+        "O reconhecimento de voz recusou o início de uma sessão de escuta; uma sessão nova foi tentada sozinha.",
+      );
+      convoDryStreakRef.current = Math.min(convoDryStreakRef.current + 1, 4);
+      scheduleConvoRelaunch(600);
+      return;
+    }
+    // Watchdog — the case with NO events at all: start() was accepted
+    // but the session never began and never ended (the iOS zombie).
+    // Nothing else would ever retry, so after ~1.8s of total silence
+    // from this instance, tear it down and relaunch fresh.
+    window.setTimeout(() => {
+      if (convoRecogRef.current !== rec) return; // superseded
+      if (!inConvoRef.current || convoPhaseRef.current !== "ouvindo") return;
+      if (health.began || health.ended) return; // alive, or already recovering
+      reportVoiceError(
+        "Reconhecimento de voz",
+        "Uma sessão de escuta não começou (ficou travada sem nenhum sinal) e foi refeita do zero sozinha.",
+      );
+      scheduleConvoRelaunch(150);
+    }, 1800);
+    // Watchdog 2 (só iPhone/iPad) — a sessão que COMEÇOU mas ficou
+    // surda: no iOS as sessões são por frase (continuous desligado) e
+    // uma sessão viva termina sozinha em poucos segundos, com ou sem
+    // fala; uma que passou de ~9s aberta, sem ouvir nada e sem
+    // terminar, é uma sessão zumbi — o onstart dela desligava o vigia
+    // de cima e nenhum outro caminho a recuperava, que é o retrato do
+    // "microfone parou e não volta". Derruba e religa uma nova.
+    if (isIOSLike()) {
+      window.setTimeout(() => {
+        if (convoRecogRef.current !== rec) return; // superseded
+        if (!inConvoRef.current || convoPhaseRef.current !== "ouvindo") return;
+        if (!health.began || health.heard || health.ended) return;
+        health.ended = true;
+        reportVoiceError(
+          "Reconhecimento de voz",
+          "Uma sessão de escuta começou, mas não ouviu nada e ficou travada aberta; ela foi encerrada e uma nova foi ligada sozinha.",
+        );
+        stopConvoRecognizer();
+        scheduleConvoRelaunch(300);
+      }, 9000);
+    }
+  };
+  launchConvoRef.current = launchConvoRecognizer;
+
+  // Pedido do Valter: ao ABRIR a assistente, a permissão do microfone é
+  // pedida NA HORA — a caixa do navegador para aceitar o microfone
+  // aparece assim que o chat abre, sem ele precisar ativar a conversa
+  // por voz primeiro. O pedido é um getUserMedia curto: aceitou, o
+  // microfone é solto na hora e a conversa por voz começa liberada
+  // (startConversation); negou (ou o navegador já tinha a permissão
+  // negada), a conversa NÃO começa e a caixa "Microfone bloqueado"
+  // aparece no cartão de voz, com o botão "Permitir microfone" e o
+  // passo a passo dos Ajustes. Sem getUserMedia neste navegador, segue
+  // o caminho de sempre: o próprio reconhecimento de voz pede o
+  // microfone ao começar a ouvir. No iPhone o pedido é sequencial —
+  // as faixas são paradas ANTES de o reconhecedor ligar — então ele
+  // nunca disputa a captura única de áudio com a escuta (a corrida que
+  // matava o microfone era a da onda, que pedia DURANTE a conversa).
+  const requestMicOnOpen = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      startConversation();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+      });
+      stream.getTracks().forEach((t) => t.stop());
+      // O chat pode ter sido fechado enquanto a caixa de permissão do
+      // navegador estava na tela: nesse caso nada é ligado.
+      if (!openRef.current) return;
+      setMicBlocked(false);
+      startConversation();
+    } catch {
+      if (!openRef.current) return;
+      reportVoiceError(
+        "Microfone",
+        "O navegador bloqueou o microfone ao abrir a assistente (erro: not-allowed) — a permissão de microfone foi negada.",
+      );
+      setMicBlocked(true);
+      setError(
+        "O navegador bloqueou o microfone. Toque em “Permitir microfone” aqui embaixo para liberar — eu volto a te ouvir sozinha.",
+      );
+    }
+  };
+
+  const startConversation = () => {
+    const Ctor = getRecognitionCtor();
+    if (!Ctor) {
+      reportVoiceError(
+        "Reconhecimento de voz",
+        "Este navegador não oferece reconhecimento de voz, então a conversa por voz não pôde começar.",
+      );
+      setError(
+        "Este navegador não permite conversar por voz aqui. Escreva sua pergunta aqui embaixo.",
+      );
+      return;
+    }
+    setError(null);
+    setMicBlocked(false);
+    stopSpeaking();
+    // Conversation replies are always spoken, whatever the voice toggle says.
+    primeSpeech();
     inConvoRef.current = true;
     convoPhaseRef.current = "ouvindo";
     setConvoPhase("ouvindo");
     setLiveHeard("");
     setInConvo(true);
-    try {
-      rec.start();
-    } catch {
-      // already running
-    }
+    launchConvoRecognizer();
   };
 
   return (
@@ -2004,6 +2420,69 @@ export function Assistant({
                   ficam no histórico, organizadas por data. Limpar guarda a
                   conversa atual no histórico antes de começar uma nova.
                 </p>
+
+                {/* Erros da conversa por voz — o mesmo registro do Painel
+                    do Bot (kind "erro_voz"), espelhado aqui nas
+                    Configurações da IA a pedido do Valter: se o microfone,
+                    o reconhecimento de voz, a fala da assistente, a
+                    permissão, a captura de áudio ou a rede falhar, o erro
+                    aparece aqui com o que falhou, a mensagem e a data/hora. */}
+                <p className="mt-4 mb-1.5 flex items-center gap-1.5 text-[11px] font-bold tracking-[0.04em] text-[var(--dim)] uppercase">
+                  <Mic className="h-3.5 w-3.5 text-[#ff8589]" aria-hidden />
+                  Erros da conversa por voz
+                  {totalVoiceErrors > 0 && (
+                    <span className="rounded-full bg-[rgba(242,63,67,0.18)] px-2 py-0.5 text-[11px] font-bold text-[#ff8589] normal-case">
+                      {totalVoiceErrors}
+                    </span>
+                  )}
+                </p>
+                {/* Se algum erro registrado é o microfone bloqueado, a
+                    caixa de liberação aparece aqui também: botão
+                    "Permitir microfone" + passo a passo dos Ajustes. */}
+                {voiceErrors.some((ev) => isMicBlockedError(ev.detail)) && (
+                  <div className="mb-2">
+                    <MicPermissionFix
+                      onGranted={() => {
+                        setMicBlocked(false);
+                        setError(null);
+                      }}
+                    />
+                  </div>
+                )}
+                {botStateQuery.isPending ? (
+                  <p className="text-xs text-[var(--dim)]">Carregando…</p>
+                ) : voiceErrors.length === 0 ? (
+                  <p className="rounded-[10px] border border-[var(--border)] bg-[#101024] px-3 py-2.5 text-xs leading-relaxed text-[var(--dim)]">
+                    Nenhum erro de voz registrado. Se o microfone, o
+                    reconhecimento de voz ou a fala da assistente falhar
+                    durante a conversa por voz, o erro aparece aqui — e
+                    também no Painel do Bot.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {voiceErrors.map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="rounded-[10px] border border-[rgba(242,63,67,0.35)] bg-[rgba(242,63,67,0.08)] px-3 py-2.5"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-[4px] bg-[#f23f43] px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white uppercase">
+                            Erro de voz
+                          </span>
+                          <span className="text-[13px] font-bold text-white">
+                            {ev.trigger}
+                          </span>
+                          <span className="text-[11px] text-[var(--dim)]">
+                            {voiceErrorDateTime(ev.createdAt)}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[13px] leading-snug whitespace-pre-wrap text-white">
+                          {ev.detail}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -2329,6 +2808,23 @@ export function Assistant({
                 processando / respondendo). A conversa começa sozinha
                 quando o chat abre; o botão Encerrar para tudo. */}
             <div className="relative shrink-0 border-t border-[rgba(96,120,255,0.35)] bg-[rgba(8,8,24,0.85)] px-3 pt-2.5">
+              {/* Microfone bloqueado (not-allowed): a liberação mora aqui,
+                  dentro da conversa por voz — botão "Permitir microfone"
+                  pede a permissão de novo e, se continuar negada, o passo
+                  a passo dos Ajustes do iPhone aparece na própria caixa.
+                  Liberou, a conversa recomeça sozinha. */}
+              {micBlocked && !inConvo && (
+                <div className="mb-2.5">
+                  <MicPermissionFix
+                    initialDenied
+                    onGranted={() => {
+                      setMicBlocked(false);
+                      setError(null);
+                      startConversation();
+                    }}
+                  />
+                </div>
+              )}
               {!inConvo ? (
                 <div className="rounded-[16px] border border-[rgba(96,120,255,0.4)] bg-[rgba(14,14,36,0.9)] px-3.5 py-3">
                   <p className="text-center text-[13px] leading-snug text-[var(--dim)]" role="status">
