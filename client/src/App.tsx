@@ -14,6 +14,8 @@ import {
   ChevronRight,
   CreditCard,
   Download,
+  Eye,
+  EyeOff,
   Gamepad2,
   Gem,
   Hash,
@@ -21,7 +23,9 @@ import {
   HelpCircle,
   Home,
   Lock,
+  LogIn,
   LogOut,
+  Mail,
   Maximize,
   Menu,
   MessagesSquare,
@@ -41,12 +45,13 @@ import {
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api } from "./api";
-import { BotTag, DistribuidorTag, FieldError, PrimaryButton, SendPixModal, SubdonoTag } from "./components";
+import { BotTag, DistribuidorTag, PrimaryButton, SendPixModal, SubdonoTag } from "./components";
 import { getStoredToken, storeToken, type Page } from "./lib";
 import { Assistant } from "./Assistant";
 import { CommunityPage } from "./community";
 import { VoiceChannelList } from "./voice";
 import logoUrl from "./assets/logo-social-prime-br.jpg";
+import loginFullUrl from "./assets/login-full-ref.jpg";
 import { AppInstallModal, handleInstallRequest } from "./app-install";
 import { BotPage } from "./bot";
 import { RulesChannelPage, WelcomeChannelPage } from "./panel-channels";
@@ -168,7 +173,35 @@ function initials(name: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Auth — Discord-style login card
+// Auth — tela de login = A IMAGEM DE REFERÊNCIA INTEIRA (2026-12-08,
+// owner: "você não fez igualzinho a imagem que eu te enviei, é pra fazer
+// igual… use a imagem de referência inteira como a tela de início, sem
+// recortar, sem recriar e sem mudar a composição").
+// A arte completa enviada pelo Valter (assets/login-full-ref.jpg, JPEG
+// 900×1600, cópia byte a byte de
+// workspace/user/media_library/image/b3/b371c6fd95511764c7157fc7b2b971c2a555c87297ff381521f4096c118cb11f.jpg)
+// é exibida INTEIRA, sem corte e sem recriação: coroa e logo SOCIAL
+// PRIME BR no topo, personagens e fitas de cinema ao redor, "Bem-vindo
+// de volta!", "SOCIAL PRIME BR – Painel de Cobrança. Mantenha seus
+// clientes sempre em dia!", SENHA DE ACESSO, botão "Entrar no painel",
+// os quatro destaques (Compra Segura, Suporte Especializado, Atendimento
+// Rápido, Qualidade Garantida) e o rodapé com os personagens e "SOCIAL
+// PRIME BR – SEMPRE COM VOCÊ" — tudo desenhado na própria imagem, nas
+// posições, tamanhos e proporções originais.
+// FUNCIONALIDADE: sobre a imagem, exatamente nos lugares onde ela desenha
+// o campo e o botão (medidos na arte 900×1600: campo x 43–857, y
+// 870–977; botão y 1015–1127), ficam o campo de senha REAL e o botão REAL
+// "Entrar no painel", com o mesmo visual dos desenhados (fundo escuro,
+// borda azul neon, cadeado, mostrar/ocultar; botão em degradê azul
+// brilhante) — digitar e entrar funcionam como sempre (login /
+// setupPassword intactos). No modo setup (primeiro acesso, sem senha
+// cadastrada), um segundo campo real de confirmação aparece sobre a
+// faixa dos destaques, só até a senha ser criada.
+// LOGIN COM E-MAIL + SENHA (pedido seguinte do Valter, 2026-12-08):
+// acima do campo de senha entrou o campo real E-MAIL DE ACESSO, no
+// mesmo estilo; o login (servidor) só entra com o e-mail do Pix da
+// empresa (socialprimebr12@gmail.com) E a senha atual do painel — a
+// senha não foi alterada e o botão "Entrar no painel" segue o mesmo.
 // ---------------------------------------------------------------------------
 
 function AuthScreen({
@@ -178,15 +211,18 @@ function AuthScreen({
   mode: "setup" | "login";
   onAuthed: (token: string) => void;
 }) {
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const auth = useMutation({
     mutationFn: async () =>
       mode === "setup"
         ? await api.setupPassword({ password })
-        : await api.login({ password }),
+        : await api.login({ email: email.trim(), password }),
     onSuccess: (res) => onAuthed(res.token),
     onError: (e) =>
       setError(e instanceof Error ? e.message : "Não foi possível entrar."),
@@ -204,99 +240,219 @@ function AuthScreen({
         setError("A confirmação não bate com a senha.");
         return;
       }
+    } else if (!email.trim()) {
+      setError("Digite o e-mail de acesso.");
+      return;
     }
     auth.mutate();
   };
 
-  const labelCls =
-    "mb-2 block text-xs font-bold tracking-[0.02em] text-[#b3b3d1] uppercase";
+  const fieldShell =
+    "flex items-center gap-[3%] rounded-full border-[1.5px] border-[#2ea8e0]/80 bg-[#04070f]/95 px-[4.5%] shadow-[0_0_18px_rgba(0,140,255,0.35),inset_0_0_18px_rgba(0,60,140,0.25)]";
+  const fieldInput =
+    "h-full min-h-0 min-w-0 flex-1 bg-transparent text-[clamp(13px,4.4vw,20px)] leading-[1.25] text-white placeholder:text-[#5f7290] outline-none";
+  const eyeBtn =
+    "flex shrink-0 items-center justify-center rounded-full text-[#9fc3e8] transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8]/70";
 
   return (
-    <div className="grid min-h-dvh place-items-center px-4 py-10" style={{ background: C.rail }}>
+    <div className="flex min-h-dvh items-center justify-center bg-black text-white">
+      <h1 className="sr-only">SOCIAL PRIME BR — Painel de Cobrança</h1>
+      {/* Palco com a proporção EXATA da referência (900×1600): ocupa a
+          tela inteira do celular sem cortar nada; em telas maiores,
+          fica centrado, limitado pela altura. */}
       <div
-        className="w-full max-w-[480px] rounded-[8px] p-8 shadow-[0_8px_32px_rgba(0,0,0,0.45)]"
-        style={{ background: C.chat }}
+        className="relative shrink-0"
+        style={{
+          width: "min(100vw, calc(100dvh * 0.5625))",
+          aspectRatio: "900 / 1600",
+        }}
       >
-        <div className="flex flex-col items-center text-center">
-          <img
-            src={logoUrl}
-            alt="SOCIAL PRIME BR — TV Ao Vivo"
-            className="w-full max-w-[280px] rounded-[8px] object-contain"
-          />
-          <p className="mt-5 text-2xl font-bold text-white">
-            {mode === "setup" ? "Criar senha de acesso" : "Bem-vindo de volta!"}
-          </p>
-          <p className="mt-1 text-[15px]" style={{ color: C.dim }}>
-            SOCIAL PRIME BR — Painel de Cobrança. Mantenha seus clientes sempre em dia!
-          </p>
-        </div>
+        <img
+          src={loginFullUrl}
+          alt="SOCIAL PRIME BR — Painel de Cobrança: logo com coroa azul, personagens e fitas de cinema, Bem-vindo de volta!, campo Senha de acesso, botão Entrar no painel, destaques Compra Segura, Suporte Especializado, Atendimento Rápido e Qualidade Garantida, e no rodapé SOCIAL PRIME BR – Sempre com você"
+          className="absolute inset-0 h-full w-full"
+          draggable={false}
+        />
 
-        <form onSubmit={submit} className="mt-6 grid gap-4">
-          <div>
-            <label htmlFor="auth-password" className={labelCls}>
-              {mode === "setup" ? "Crie a senha de acesso" : "Senha de acesso"}
-            </label>
-            <div className="relative">
-              <Lock className="pointer-events-none absolute top-1/2 left-3 h-4.5 w-4.5 -translate-y-1/2" style={{ color: C.muted }} aria-hidden />
-              {mode === "setup" ? (
-                <input
-                  id="auth-password"
-                  {...FIELDS.setupPassword.password}
-                  className="input-dark pl-10"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="new-password"
-                  placeholder="••••••••"
+        <form
+          onSubmit={submit}
+          className="absolute inset-0"
+          aria-label={mode === "setup" ? "Criar senha de acesso" : "Área de acesso ao painel"}
+        >
+          {error && (
+            <p
+              role="alert"
+              className="absolute right-[4.8%] left-[4.8%] rounded-[10px] border border-[#f23f43]/70 bg-[#2a060d]/95 px-3 py-2 text-center text-[clamp(11px,3.4vw,14px)] font-semibold text-[#ffb3b8] shadow-[0_8px_24px_rgba(0,0,0,0.6)]"
+              style={{ top: mode === "login" ? "71%" : "49.2%" }}
+            >
+              {error}
+            </p>
+          )}
+
+          {/* Login com E-MAIL + SENHA (2026-12-08, pedido do Valter):
+              campo REAL "E-MAIL DE ACESSO" acima do campo de senha, no
+              mesmo estilo visual (fundo escuro, borda azul neon, ícone).
+              O e-mail de acesso é o e-mail do Pix da empresa
+              (socialprimebr12@gmail.com) — validado no servidor junto
+              com a senha atual do painel; a senha NÃO mudou. O campo
+              fica entre as boas-vindas e o SENHA DE ACESSO desenhado,
+              sem mover o campo de senha nem o botão das suas posições
+              exatas na imagem. Só no modo login (o setup cria a senha). */}
+          {mode === "login" && (
+            <>
+              {/* Campo no vão livre da arte entre a linha "Mantenha seus
+                  clientes sempre em dia!" (y 720–740, termina em 46,25%)
+                  e o "SENHA DE ACESSO" desenhado (y 828+, começa em
+                  51,75%): o campo (47,3%–51,5%) só cobre a linha
+                  divisória luminosa decorativa desse vão — nenhum texto
+                  da imagem fica escondido. Sem rótulo separado (não há
+                  altura livre para ele sem encostar nos textos): o nome
+                  do campo vai no próprio campo (ícone de envelope +
+                  "Digite seu e-mail de acesso...") e no rótulo
+                  acessível "E-mail de acesso". */}
+              <div
+                className={`absolute ${fieldShell}`}
+                style={{ left: "4.8%", top: "47.3%", width: "90.4%", height: "4.2%" }}
+              >
+                <label htmlFor="auth-email" className="sr-only">
+                  E-mail de acesso
+                </label>
+                <Mail
+                  className="shrink-0 text-[#38bdf8]"
+                  style={{ height: "1.3em", width: "auto" }}
+                  aria-hidden
                 />
-              ) : (
                 <input
-                  id="auth-password"
-                  {...FIELDS.login.password}
-                  className="input-dark pl-10"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="current-password"
-                  placeholder="••••••••"
-                />
-              )}
-            </div>
-          </div>
-          {mode === "setup" && (
-            <div>
-              <label htmlFor="auth-confirm" className={labelCls}>
-                Confirmar senha
-              </label>
-              <div className="relative">
-                <Lock className="pointer-events-none absolute top-1/2 left-3 h-4.5 w-4.5 -translate-y-1/2" style={{ color: C.muted }} aria-hidden />
-                <input
-                  id="auth-confirm"
-                  {...FIELDS.setupPassword.password}
-                  className="input-dark pl-10"
-                  type="password"
-                  value={confirm}
-                  onChange={(e) => setConfirm(e.target.value)}
-                  autoComplete="new-password"
-                  placeholder="••••••••"
+                  id="auth-email"
+                  {...FIELDS.login.email}
+                  className={fieldInput}
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="email"
+                  placeholder="Digite seu e-mail de acesso..."
                 />
               </div>
+            </>
+          )}
+
+          {/* Campo de senha REAL — exatamente sobre o campo desenhado
+              na imagem (x 43–857, y 870–977 da arte 900×1600). */}
+          <div
+            className={`absolute ${fieldShell}`}
+            style={{ left: "4.8%", top: "54.4%", width: "90.4%", height: "6.7%" }}
+          >
+            <label htmlFor="auth-password" className="sr-only">
+              {mode === "setup" ? "Crie a senha de acesso" : "Senha de acesso"}
+            </label>
+            <Lock
+              className="shrink-0 text-[#38bdf8]"
+              style={{ height: "1.35em", width: "auto" }}
+              aria-hidden
+            />
+            {mode === "setup" ? (
+              <input
+                id="auth-password"
+                {...FIELDS.setupPassword.password}
+                className={fieldInput}
+                type={showPassword ? "text" : "password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="new-password"
+                placeholder="Digite sua senha..."
+              />
+            ) : (
+              <input
+                id="auth-password"
+                {...FIELDS.login.password}
+                className={fieldInput}
+                type={showPassword ? "text" : "password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+                placeholder="Digite sua senha..."
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
+              aria-pressed={showPassword}
+              className={eyeBtn}
+              style={{ width: "2.2em", height: "2.2em" }}
+            >
+              {showPassword ? (
+                <Eye style={{ width: "1.3em", height: "1.3em" }} aria-hidden />
+              ) : (
+                <EyeOff style={{ width: "1.3em", height: "1.3em" }} aria-hidden />
+              )}
+            </button>
+          </div>
+
+          {/* Setup (primeiro acesso): confirmação REAL da senha, sobre a
+              faixa dos destaques — some assim que a senha é criada e a
+              tela volta a ser só a imagem com o campo e o botão. */}
+          {mode === "setup" && (
+            <div
+              className={`absolute ${fieldShell}`}
+              style={{ left: "4.8%", top: "73.5%", width: "90.4%", height: "6.7%" }}
+            >
+              <label htmlFor="auth-confirm" className="sr-only">
+                Confirmar senha
+              </label>
+              <Lock
+                className="shrink-0 text-[#38bdf8]"
+                style={{ height: "1.35em", width: "auto" }}
+                aria-hidden
+              />
+              <input
+                id="auth-confirm"
+                {...FIELDS.setupPassword.password}
+                className={fieldInput}
+                type={showConfirm ? "text" : "password"}
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+                autoComplete="new-password"
+                placeholder="Confirme sua senha..."
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirm((v) => !v)}
+                aria-label={showConfirm ? "Ocultar confirmação da senha" : "Mostrar confirmação da senha"}
+                aria-pressed={showConfirm}
+                className={eyeBtn}
+                style={{ width: "2.2em", height: "2.2em" }}
+              >
+                {showConfirm ? (
+                  <Eye style={{ width: "1.3em", height: "1.3em" }} aria-hidden />
+                ) : (
+                  <EyeOff style={{ width: "1.3em", height: "1.3em" }} aria-hidden />
+                )}
+              </button>
             </div>
           )}
-          <FieldError message={error} />
-          <PrimaryButton type="submit" disabled={auth.isPending}>
+
+          {/* Botão REAL "Entrar no painel" — exatamente sobre o botão
+              desenhado na imagem (y 1015–1127 da arte 900×1600). */}
+          <button
+            type="submit"
+            disabled={auth.isPending}
+            className="absolute inline-flex items-center justify-center gap-[0.5em] rounded-full bg-gradient-to-b from-[#38bdf8] via-[#0077ff] to-[#0057d9] font-bold text-white shadow-[0_0_34px_rgba(0,119,255,0.65),inset_0_1px_0_rgba(255,255,255,0.4),inset_0_-2px_6px_rgba(0,40,120,0.45)] transition hover:brightness-110 focus:outline-none focus-visible:ring-4 focus-visible:ring-[#38bdf8]/60 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+            style={{
+              left: "6.5%",
+              top: "63.4%",
+              width: "87%",
+              height: "7%",
+              fontSize: "clamp(15px,5.4vw,25px)",
+            }}
+          >
+            <LogIn style={{ width: "1.15em", height: "1.15em" }} aria-hidden />
             {auth.isPending
               ? "Aguarde…"
               : mode === "setup"
                 ? "Criar senha e entrar"
                 : "Entrar no painel"}
-          </PrimaryButton>
-          {mode === "setup" && (
-            <p className="text-center text-xs" style={{ color: C.muted }}>
-              Esta senha protege o acesso ao painel neste dispositivo. Você pode
-              trocá-la depois em Configurações.
-            </p>
-          )}
+          </button>
         </form>
       </div>
     </div>
@@ -696,7 +852,7 @@ export function App() {
         type="button"
         onClick={() => go(item.id)}
         aria-current={active ? "page" : undefined}
-        className="group flex w-full items-center gap-2 rounded-[10px] px-2.5 py-[7px] text-left transition hover:bg-[#2c2c55]"
+        className="group flex w-full items-center gap-2 rounded-[10px] px-2.5 py-2 text-left transition hover:bg-[#2c2c55]"
         style={{
           background: active ? C.active : undefined,
           color: active ? "#fff" : C.dim,
@@ -831,10 +987,13 @@ export function App() {
         </button>
       </div>
 
-      {/* Channels scroll */}
-      <div className="min-h-0 flex-1 vscroll overflow-y-auto px-2 pt-2 pb-2">
+      {/* Channels scroll — meio da barra lateral: categorias alinhadas na
+          mesma coluna dos canais, respiro uniforme entre categorias e
+          entre canais, e um respiro maior no fim da lista (pb-8) para o
+          último canal nunca ficar colado/cortado no cartão do Valter. */}
+      <div className="min-h-0 flex-1 vscroll overflow-y-auto px-2 pt-1 pb-8">
         {searchQ ? (
-          <nav className="grid gap-[2px] pt-2" aria-label="Resultado da busca de canais">
+          <nav className="grid gap-1 pt-2" aria-label="Resultado da busca de canais">
             {searchResults.length === 0 && (
               <p className="px-2 text-[13px]" style={{ color: C.muted }}>
                 Nenhum canal encontrado.
@@ -847,12 +1006,12 @@ export function App() {
             {CATEGORIES.map((cat) => {
               const collapsed = collapsedCats.has(cat.label);
               return (
-                <div key={cat.label} className="pt-5 first:pt-2">
-                  <div className="group flex items-center pr-1">
+                <div key={cat.label} className="mt-7 first:mt-3">
+                  <div className="group flex items-center pr-1 pl-2.5">
                     <button
                       type="button"
                       onClick={() => toggleCat(cat.label)}
-                      className="flex flex-1 items-center gap-1 text-left text-[15px] font-medium hover:text-[#e9e9f6]"
+                      className="flex flex-1 items-center gap-1 py-0.5 text-left text-[15px] font-medium hover:text-[#e9e9f6]"
                       style={{ color: C.dim }}
                       aria-expanded={!collapsed}
                     >
@@ -869,7 +1028,7 @@ export function App() {
                     </button>
                   </div>
                   {!collapsed && (
-                    <nav className="mt-1 grid gap-[2px]" aria-label={`Canais de ${cat.label}`}>
+                    <nav className="mt-1.5 grid gap-1" aria-label={`Canais de ${cat.label}`}>
                       {cat.pages.map((id) => channelRow(NAV_BY_ID[id]))}
                     </nav>
                   )}

@@ -2182,11 +2182,22 @@ export const Actions = {
   }),
 
   login: defineAction({
-    description: "Logs in with the panel access password and returns a session token.",
-    request: z.object({ password: z.string().min(1).max(100) }),
+    description:
+      "Logs in with the access e-mail (the company Pix e-mail) plus the panel access password and returns a session token.",
+    request: z.object({
+      email: z.string().trim().min(1, "Digite o e-mail de acesso.").max(200),
+      password: z.string().min(1).max(100),
+    }),
     response: z.object({ token: z.string() }),
     privileged: [privileged.sha256, privileged.cryptoRandom],
     async handler(ctx, args) {
+      // E-mail de acesso do painel: o e-mail do Pix da empresa. A senha
+      // continua sendo a senha atual do painel (admin_pass_hash) — nada
+      // muda nela; o login só entra com e-mail E senha certos.
+      const ACCESS_EMAIL = "socialprimebr12@gmail.com";
+      if (args.email.trim().toLowerCase() !== ACCESS_EMAIL) {
+        throw new Error("E-mail de acesso incorreto. Tente novamente.");
+      }
       const map = await getSettingMap(ctx);
       const salt = map.admin_salt ?? "";
       const expected = map.admin_pass_hash ?? "";
