@@ -50,6 +50,13 @@ const VOICE_GENDER_KEY = "spbr_assistant_voice_gender";
 // masculine pt-BR voice. The choice is saved on the device and read by
 // speakPtBR on every spoken reply.
 type VoiceGender = "feminina" | "masculina";
+// Nomes exibidos das vozes (pedido do Valter): a voz feminina se chama
+// Luna e a masculina se chama Noah. Só os nomes mudam — as vozes e o
+// funcionamento continuam os mesmos.
+const VOICE_DISPLAY_NAMES: Record<VoiceGender, string> = {
+  feminina: "Luna",
+  masculina: "Noah",
+};
 // Perguntas rápidas da central BOT + IA — grade 2×3 igual à referência
 // do Valter. Cada botão manda a pergunta de verdade para a assistente,
 // que responde com os dados reais do painel (askAssistant).
@@ -302,7 +309,7 @@ function getVoiceGenderPref(): VoiceGender {
 }
 
 // The gender the assistant speaks with right now; the chat's selector
-// updates it (and localStorage) whenever Valter taps Feminina/Masculina.
+// updates it (and localStorage) whenever Valter taps Luna/Noah.
 // It picks the panel's real generated voice (speakWithPanelVoice) and,
 // in the device-voice fallback, the device voice + pitch (speakPtBR).
 let currentVoiceGender: VoiceGender = getVoiceGenderPref();
@@ -1214,8 +1221,8 @@ export function Assistant({
     }
     const sample =
       gender === "feminina"
-        ? "Olá, Valter! Esta é a minha voz feminina."
-        : "Olá, Valter! Esta é a minha voz masculina.";
+        ? "Olá, Valter! Eu sou a Luna, a voz feminina da assistente."
+        : "Olá, Valter! Eu sou o Noah, a voz masculina da assistente.";
     if (inConvoRef.current) {
       if (convoPhaseRef.current === "ouvindo") {
         convoPhaseRef.current = "falando";
@@ -1917,14 +1924,14 @@ export function Assistant({
                   </button>
                 </div>
 
-                {/* Voice choice — feminina ou masculina, fica salva */}
+                {/* Voice choice — Luna (feminina) ou Noah (masculina), fica salva */}
                 <p className="mt-4 mb-1.5 text-[11px] font-bold tracking-[0.04em] text-[var(--dim)] uppercase">
                   Voz da assistente — toque para escolher
                 </p>
                 <div
                   className="grid grid-cols-2 gap-2"
                   role="group"
-                  aria-label="Escolher a voz da assistente: feminina ou masculina"
+                  aria-label="Escolher a voz da assistente: Luna ou Noah"
                 >
                   <button
                     type="button"
@@ -1937,7 +1944,7 @@ export function Assistant({
                     }`}
                   >
                     <Venus className="h-5 w-5 shrink-0" aria-hidden />
-                    Feminina
+                    Luna
                   </button>
                   <button
                     type="button"
@@ -1950,16 +1957,16 @@ export function Assistant({
                     }`}
                   >
                     <Mars className="h-5 w-5 shrink-0" aria-hidden />
-                    Masculina
+                    Noah
                   </button>
                 </div>
                 <p className="mt-1.5 text-[11px] text-[var(--dim)]">
                   {panelVoiceOk
-                    ? `Quem vai falar: a voz ${voiceGender} da SOCIAL PRIME BR, gerada pelo painel — uma voz ${voiceGender} de verdade, igual em qualquer aparelho. Sua escolha fica salva.`
+                    ? `Quem vai falar: ${VOICE_DISPLAY_NAMES[voiceGender]} — a voz ${voiceGender} da SOCIAL PRIME BR, gerada pelo painel — uma voz ${voiceGender} de verdade, igual em qualquer aparelho. Sua escolha fica salva.`
                     : voiceInfo?.matched && voiceInfo.name
-                      ? `Quem vai falar: ${voiceInfo.name} — voz ${voiceGender} do aparelho. Sua escolha fica salva.`
+                      ? `Quem vai falar: ${voiceInfo.name} — a voz ${VOICE_DISPLAY_NAMES[voiceGender]} do aparelho. Sua escolha fica salva.`
                       : voiceInfo?.name
-                        ? `Este aparelho não tem voz ${voiceGender} em português — falo com a voz disponível no tom ${voiceGender === "masculina" ? "mais grave" : "mais agudo"}. Sua escolha fica salva.`
+                        ? `Este aparelho não tem a voz ${VOICE_DISPLAY_NAMES[voiceGender]} em português — falo com a voz disponível no tom ${voiceGender === "masculina" ? "mais grave" : "mais agudo"}. Sua escolha fica salva.`
                         : "Sua escolha fica salva neste aparelho."}
                 </p>
 
