@@ -33,6 +33,29 @@ export function fmtDateBR(iso: string): string {
   return `${d}/${m}/${y}`;
 }
 
+/** ISO instant -> "07/12/2026 às 14:30" in the viewer's local time. */
+export function fmtDateTimeBR(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const date = d.toLocaleDateString("pt-BR");
+  const time = d.toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return `${date} às ${time}`;
+}
+
+/** Milliseconds left -> "2h 15min", "45min" or "menos de 1 min". */
+export function fmtRemaining(ms: number): string {
+  if (ms <= 0) return "0 min";
+  const totalMin = Math.ceil(ms / 60000);
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h > 0) return m > 0 ? `${h}h ${m}min` : `${h}h`;
+  if (totalMin >= 1) return `${totalMin} min`;
+  return "menos de 1 min";
+}
+
 /** Device-local today as "YYYY-MM-DD" (for date input defaults). */
 export function todayISO(): string {
   const d = new Date();

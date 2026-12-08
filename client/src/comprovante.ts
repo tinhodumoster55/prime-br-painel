@@ -360,7 +360,14 @@ export async function buildComprovantePdf(comprovante: Comprovante): Promise<Blo
   };
   const colA = { x: L, w: 330 };
   const colB = { x: 378, w: 177 };
-  field(232 + dy, L, W, "Recebido de (cliente)", comprovante.clientName, true, 12);
+  // Cliente e, ao lado, SÓ a tag DE PERFIL dele (Tag liberada /
+  // Aguardando pagamento) — nenhuma outra tag entra no comprovante.
+  const tagLabel =
+    comprovante.tagStatus === "liberada"
+      ? "Tag liberada"
+      : "Aguardando pagamento";
+  field(232 + dy, colA.x, colA.w, "Recebido de (cliente)", comprovante.clientName, true, 12);
+  field(232 + dy, colB.x, colB.w, "Tag do perfil", tagLabel, true, 11);
   field(264 + dy, colA.x, colA.w, "Plano", comprovante.planName || "Assinatura");
   field(264 + dy, colB.x, colB.w, "Data do pagamento", fmtDateBR(comprovante.paidAt), true, 12);
   field(296 + dy, colA.x, colA.w, "Forma de pagamento", comprovante.method);
@@ -438,6 +445,10 @@ export async function downloadComprovantePdf(comprovante: Comprovante): Promise<
 /** Short caption that travels with the comprovante PDF (mirrors the server's). */
 export function comprovanteCaption(comprovante: Comprovante): string {
   const company = comprovante.companyName.trim() || "SOCIAL PRIME BR";
+  const tagLabel =
+    comprovante.tagStatus === "liberada"
+      ? "Tag liberada"
+      : "Aguardando pagamento";
   const lines = [
     `✅ Comprovante de pagamento — ${company}`,
     `👤 Cliente: ${comprovante.clientName}`,
@@ -445,6 +456,7 @@ export function comprovanteCaption(comprovante: Comprovante): string {
     `💰 Valor pago: ${fmtBRL(comprovante.amountCents)}`,
     `📅 Data do pagamento: ${fmtDateBR(comprovante.paidAt)}`,
     `💵 Forma de pagamento: ${comprovante.method}`,
+    `🏷️ Tag do perfil: ${tagLabel}`,
     `🔄 Assinatura renovada até: ${fmtDateBR(comprovante.newDueDate)}`,
     "Segue o comprovante em arquivo (PDF). Obrigado pela preferência! 👑",
   ];

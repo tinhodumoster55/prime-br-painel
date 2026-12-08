@@ -240,37 +240,39 @@ export function PaymentsPage({ token }: { token: string }) {
           </div>
           <ul className="divide-y divide-[var(--border)] md:hidden">
             {visible.map((p) => (
-              <li key={p.id} className="flex items-center gap-3 p-4">
-                <div className="min-w-0 flex-1">
-                  <p className="font-medium text-white">{p.clientName}</p>
-                  <p className="text-xs text-[var(--dim)]">
-                    {p.method} · {fmtDateBR(p.paidAt)} · novo venc. {fmtDateBR(p.newDueDate)}
-                  </p>
+              <li key={p.id} className="min-w-0 p-4">
+                <p className="font-medium break-words text-white">{p.clientName}</p>
+                <p className="mt-1 text-base font-semibold whitespace-nowrap text-[#22e07a]">
+                  {fmtBRL(p.amountCents)}
+                </p>
+                <p className="mt-1 text-xs break-words text-[var(--dim)]">
+                  {p.method} · {fmtDateBR(p.paidAt)} · novo venc. {fmtDateBR(p.newDueDate)}
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <ReceiptViewButton
+                    paymentId={p.id}
+                    clientName={p.clientName}
+                    receiptNumber={p.receiptNumber}
+                    onOpen={setReceiptPaymentId}
+                  />
+                  <EditPaymentDateButton
+                    target={{
+                      paymentId: p.id,
+                      clientName: p.clientName,
+                      amountCents: p.amountCents,
+                      paidAt: p.paidAt,
+                    }}
+                    onOpen={setDateTarget}
+                  />
+                  <button
+                    type="button"
+                    aria-label={`Excluir pagamento de ${p.clientName}`}
+                    onClick={() => setDeleting(p)}
+                    className="grid h-9 w-9 shrink-0 place-items-center rounded-[9px] border border-[var(--border)] text-[var(--dim)]"
+                  >
+                    <Trash2 className="h-4.5 w-4.5" aria-hidden />
+                  </button>
                 </div>
-                <p className="font-semibold text-[#22e07a]">{fmtBRL(p.amountCents)}</p>
-                <ReceiptViewButton
-                  paymentId={p.id}
-                  clientName={p.clientName}
-                  receiptNumber={p.receiptNumber}
-                  onOpen={setReceiptPaymentId}
-                />
-                <EditPaymentDateButton
-                  target={{
-                    paymentId: p.id,
-                    clientName: p.clientName,
-                    amountCents: p.amountCents,
-                    paidAt: p.paidAt,
-                  }}
-                  onOpen={setDateTarget}
-                />
-                <button
-                  type="button"
-                  aria-label={`Excluir pagamento de ${p.clientName}`}
-                  onClick={() => setDeleting(p)}
-                  className="grid h-9 w-9 shrink-0 place-items-center rounded-[9px] border border-[var(--border)] text-[var(--dim)]"
-                >
-                  <Trash2 className="h-4.5 w-4.5" aria-hidden />
-                </button>
               </li>
             ))}
           </ul>
@@ -378,68 +380,101 @@ export function PcGamerPage({ token }: { token: string }) {
     <div className="grid gap-5">
       {/* Cofrinho — total acumulado e meta */}
       <div className="panel-metal-accent overflow-hidden">
-        <div className="bg-gradient-to-r from-[#0b2a4a] to-[#0057c9] px-5 py-5 sm:px-6">
+        <div className="bg-gradient-to-r from-[#0b2a4a] to-[#0057c9] px-5 py-6 sm:px-6">
           <p className="flex items-center gap-2 text-[15px] font-bold text-white">
             <Gamepad2 className="h-6 w-6 text-[#7cc7ff]" aria-hidden />
             PC Gamer — cofrinho do Valter
           </p>
           <p className="mt-1 text-sm text-[#bfe6ff]">
-            A transferência fica dentro de cada cliente: no detalhe do cliente
-            e na confirmação do pagamento, toque em{" "}
+            Toque em{" "}
             <strong className="text-white">Transferir para o PC Gamer</strong>{" "}
-            para guardar o valor aqui.
+            no cliente ou na confirmação do pagamento para guardar o valor
+            aqui.
           </p>
-          <p className="mt-4 text-[13px] tracking-wide text-[#bfe6ff] uppercase">
+          <p className="mt-6 text-[13px] tracking-wide text-[#bfe6ff] uppercase">
             Total acumulado
           </p>
-          <p className="font-display text-5xl font-bold text-white">
+          <p className="font-display mt-1 text-6xl leading-none font-bold text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.45)]">
             {pc.isPending ? "…" : fmtBRL(total)}
           </p>
-          {goal > 0 ? (
-            <div className="mt-4 max-w-xl">
-              <div className="h-3 overflow-hidden rounded-full bg-black/40">
+          {/* Barra de progresso da meta — SEMPRE VISÍVEL no topo do cartão,
+              mesmo sem meta definida. Porcentagem calculada na hora:
+              total guardado ÷ meta × 100 (pct já vem 0 quando goal = 0),
+              atualiza a cada transferência, remoção ou troca de meta
+              (dados vivos da query getPcGamer). Nunca fica dentro de um
+              condicional de goal > 0 — sem meta, aparece vazia em 0%. */}
+          <div className="mt-6 max-w-xl" data-testid="pc-gamer-progress">
+            {/* Barra e porcentagem na mesma linha: a % fica alinhada
+                verticalmente com a barra, à direita dela. */}
+            <div className="flex items-center gap-3">
+              <div
+                className="h-5 flex-1 overflow-hidden rounded-full bg-[#0b0b12] shadow-[inset_0_2px_6px_rgba(0,0,0,0.85)] ring-1 ring-white/20"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={pct}
+                aria-label="Progresso da meta do PC Gamer"
+              >
                 <div
-                  className={`h-full rounded-full transition-all ${reached ? "bg-[#23a559]" : "bg-white/90"}`}
+                  className={`h-full min-w-0 rounded-full transition-all duration-700 ${
+                    reached
+                      ? "bg-gradient-to-r from-[#1d9e4b] to-[#2fe07a] shadow-[0_0_14px_rgba(47,224,122,0.85)]"
+                      : "bg-gradient-to-r from-[#0077ff] to-[#00e5ff] shadow-[0_0_14px_rgba(0,229,255,0.85)]"
+                  }`}
                   style={{ width: `${pct}%` }}
                 />
               </div>
-              <p className="mt-2 text-sm text-[#bfe6ff]">
-                {reached ? (
-                  <>
-                    🎉 Meta de <strong className="text-white">{fmtBRL(goal)}</strong>{" "}
-                    atingida! Seu PC Gamer está garantido.
-                  </>
-                ) : (
-                  <>
-                    Meta: <strong className="text-white">{fmtBRL(goal)}</strong> ·{" "}
-                    {pct}% · faltam{" "}
-                    <strong className="text-white">{fmtBRL(remaining)}</strong>
-                  </>
-                )}
+              <p
+                className={`font-display w-16 shrink-0 text-right text-3xl leading-none font-bold tabular-nums ${
+                  reached
+                    ? "text-[#2fe07a] drop-shadow-[0_0_10px_rgba(47,224,122,0.65)]"
+                    : "text-[#38e1ff] drop-shadow-[0_0_10px_rgba(56,225,255,0.65)]"
+                }`}
+                aria-label={`Progresso da meta: ${pct} por cento`}
+              >
+                {pct}%
               </p>
             </div>
-          ) : (
-            <p className="mt-3 text-sm text-[#bfe6ff]">
-              Nenhuma meta definida ainda — defina abaixo o valor do seu PC Gamer.
-            </p>
-          )}
+            {/* Uma linha só embaixo da barra: meta/falta ou o selo de
+                meta concluída — sem repetir o que já está no cartão. */}
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-[#bfe6ff]">
+              {reached ? (
+                <>
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#23a559] px-3 py-1 text-sm font-bold tracking-wide text-white shadow-[0_0_14px_rgba(35,165,89,0.7)]">
+                    🏆 META CONCLUÍDA
+                  </span>
+                  <span>
+                    Meta de{" "}
+                    <strong className="text-white">{fmtBRL(goal)}</strong>{" "}
+                    atingida 🎉
+                  </span>
+                </>
+              ) : goal > 0 ? (
+                <p>
+                  Meta{" "}
+                  <strong className="text-white">{fmtBRL(goal)}</strong>
+                  {" · "}faltam{" "}
+                  <strong className="text-white">{fmtBRL(remaining)}</strong>
+                </p>
+              ) : (
+                <p>Sem meta definida — defina abaixo para acompanhar o progresso.</p>
+              )}
+            </div>
+          </div>
         </div>
 
-        {/* Definir / trocar a meta */}
-        <form
-          onSubmit={submitGoal}
-          className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-end sm:px-6"
-        >
-          <div className="flex-1">
-            <label
-              htmlFor="pc-goal"
-              className="mb-1.5 block text-sm font-medium text-[var(--dim)]"
-            >
-              {goal > 0 ? "Trocar a meta (R$)" : "Definir a meta do PC Gamer (R$)"}
-            </label>
+        {/* Definir / trocar a meta — campo e botão na mesma linha */}
+        <form onSubmit={submitGoal} className="px-5 py-4 sm:px-6">
+          <label
+            htmlFor="pc-goal"
+            className="mb-2 block text-[13px] font-medium tracking-wide text-[var(--dim)] uppercase"
+          >
+            {goal > 0 ? "Trocar a meta (R$)" : "Definir a meta (R$)"}
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
             <input
               id="pc-goal"
-              className="input-dark"
+              className="input-dark min-w-0 flex-1 sm:max-w-xs"
               inputMode="decimal"
               placeholder="Ex.: 3.500,00"
               value={goalInput}
@@ -448,8 +483,6 @@ export function PcGamerPage({ token }: { token: string }) {
                 setGoalSaved(false);
               }}
             />
-          </div>
-          <div className="flex gap-2">
             <PrimaryButton type="submit" disabled={saveGoal.isPending}>
               {saveGoal.isPending ? "Salvando…" : goal > 0 ? "Salvar nova meta" : "Definir meta"}
             </PrimaryButton>
@@ -467,16 +500,16 @@ export function PcGamerPage({ token }: { token: string }) {
               </button>
             )}
           </div>
+          {(goalError || goalSaved) && (
+            <div className="mt-3">
+              {goalError ? (
+                <FieldError message={goalError} />
+              ) : (
+                <p className="text-sm text-[#22e07a]">Meta salva! 🎯</p>
+              )}
+            </div>
+          )}
         </form>
-        {(goalError || goalSaved) && (
-          <div className="px-5 pb-4 sm:px-6">
-            {goalError ? (
-              <FieldError message={goalError} />
-            ) : (
-              <p className="text-sm text-[#22e07a]">Meta salva! 🎯</p>
-            )}
-          </div>
-        )}
       </div>
 
       {/* Resumo */}
@@ -952,7 +985,7 @@ export function SettingsPage({ token }: { token: string }) {
         <form onSubmit={submit} className="panel-metal grid content-start gap-4 p-4 sm:p-5">
           <SectionTitle>Mensagens do WhatsApp</SectionTitle>
           <p className="text-sm text-[var(--dim)]">
-            Use {"{nome}"}, {"{plano}"}, {"{valor}"}, {"{valor_anterior}"} e {"{novo_valor}"} (reajuste), {"{data}"}, {"{hora}"} (sai como 23:55, a hora do vencimento), {"{dias}"} (dias de atraso), {"{dias_restantes}"} (dias até vencer), {"{pix}"}, {"{titular}"} e {"{banco}"} — o painel
+            Use {"{nome}"}, {"{plano}"}, {"{valor}"}, {"{valor_anterior}"} e {"{novo_valor}"} (reajuste), {"{data}"}, {"{hora}"} (sai como 23:55, a hora do vencimento), {"{dias}"} (dias de atraso), {"{dias_restantes}"} (dias até vencer), {"{tag}"} (só a tag de perfil do cliente — Tag liberada ou Aguardando pagamento — usada no Comprovante de Renovação), {"{pix}"}, {"{titular}"} e {"{banco}"} — o painel
             substitui automaticamente pelos dados do cliente ao enviar. Se o modelo não usar os dados do Pix,
             a mensagem Pix curta (chave, titular Valter A Borges e banco Mercado Pago) é acrescentada ao final da cobrança — menos na mensagem Vence Hoje e no Comprovante de Renovação, que saem exatamente como estão nos modelos, sem Pix e sem aviso de reajuste.
           </p>
@@ -992,7 +1025,7 @@ export function SettingsPage({ token }: { token: string }) {
             <label htmlFor="st-tpl-renovacao" className={labelCls}>Comprovante de Renovação (confirmação de pagamento)</label>
             <textarea id="st-tpl-renovacao" {...FIELDS.updateSettings.templates.renovacao} className="input-dark min-h-44" value={tplRenovacao} onChange={(e) => setTplRenovacao(e.target.value)} />
             <p className="mt-1 text-xs text-[var(--dim)]">
-              É a mensagem enviada ao cliente quando o pagamento é confirmado (botão na tela de confirmação do pagamento e na nota fiscal). Neste modelo, {"{data}"} é a data da renovação (o dia do pagamento), {"{valor}"} é o valor pago, {"{vencimento}"} é o próximo vencimento e {"{hora}"} sai como 23:55 — então “{"{vencimento}"} às {"{hora}"}:00” aparece como “27/12/2026 às 23:55:00”. Ela sai exatamente como está aqui, sem bloco Pix e sem aviso de reajuste.
+              É a mensagem enviada ao cliente quando o pagamento é confirmado (botão na tela de confirmação do pagamento e na nota fiscal). Neste modelo, {"{data}"} é a data da renovação (o dia do pagamento), {"{valor}"} é o valor pago, {"{tag}"} é só a tag de perfil do cliente (Tag liberada ou Aguardando pagamento), {"{vencimento}"} é o próximo vencimento e {"{hora}"} sai como 23:55 — então “{"{vencimento}"} às {"{hora}"}:00” aparece como “27/12/2026 às 23:55:00”. Ela sai exatamente como está aqui, sem bloco Pix e sem aviso de reajuste. Se o modelo não tiver {"{tag}"}, a linha da tag do perfil é incluída automaticamente antes do agradecimento final.
             </p>
           </div>
           <PrimaryButton type="submit" disabled={save.isPending}>

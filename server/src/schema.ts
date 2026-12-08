@@ -41,6 +41,14 @@ export const clients = sqliteTable("clients", {
   startDate: text("start_date").notNull(),
   dueDate: text("due_date").notNull(),
   periodDays: integer("period_days").notNull().default(30),
+  // Teste gratuito do cliente (1h, 3h ou 6h): quando o dono libera um
+  // teste, guardamos quantas horas ele dura e os instantes (epoch ms) de
+  // início e término. O teste NÃO é pagamento: nunca muda dueDate nem
+  // tagStatus — o cliente segue "aguardando_pagamento" até pagar.
+  // Null = nenhum teste registrado para o cliente.
+  testHours: integer("test_hours"),
+  testStartedAt: integer("test_started_at"),
+  testEndsAt: integer("test_ends_at"),
   notes: text("notes").notNull().default(""),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),

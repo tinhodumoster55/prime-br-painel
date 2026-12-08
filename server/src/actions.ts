@@ -41,6 +41,48 @@ function addDays(s: string, n: number): string {
   return fmtDay(d);
 }
 
+// Calendar-month addition: keeps the SAME day of month in the target
+// month (23/12/2026 + 6 months = 23/06/2027). When the target month is
+// shorter, the day clamps to its last day (31/01 + 1 month = 28/02).
+function addMonths(s: string, months: number): string {
+  const d = parseDay(s);
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + months);
+  const lastDay = new Date(
+    Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0),
+  ).getUTCDate();
+  d.setUTCDate(Math.min(day, lastDay));
+  return fmtDay(d);
+}
+
+// The standard plan lengths are stored as days (30/90/180/365) but mean
+// whole calendar months (1/3/6/12): 180 days is NOT 6 months (it lands
+// two days early, e.g. 23/12/2026 + 180d = 21/06/2027 instead of
+// 23/06/2027) and 365 days is NOT 12 months. Any other (custom) period
+// keeps plain day arithmetic.
+function periodMonths(periodDays: number): number | null {
+  switch (periodDays) {
+    case 30:
+      return 1;
+    case 90:
+      return 3;
+    case 180:
+      return 6;
+    case 365:
+      return 12;
+    default:
+      return null;
+  }
+}
+
+// Advances a due date by a plan period: calendar months for the standard
+// 1/3/6/12-month plans, plain days for custom periods.
+function addPeriod(s: string, periodDays: number): string {
+  const months = periodMonths(periodDays);
+  return months != null ? addMonths(s, months) : addDays(s, periodDays);
+}
+
 function diffDays(from: string, to: string): number {
   return Math.round(
     (parseDay(to).getTime() - parseDay(from).getTime()) / 86_400_000,
@@ -136,7 +178,7 @@ const DEFAULT_TEMPLATES: Record<string, string> = {
   // vence_hoje it goes out exactly as written: no Pix block and no
   // reajuste notice are ever appended to a confirmation.
   renovacao:
-    "⭐ SOCIAL PRIME BR ⭐\n\n🧾 COMPROVANTE DE RENOVAÇÃO\n\n👤 Cliente: {nome}\n📅 Data da renovação: {data}\n💰 Valor pago: {valor}\n📦 Plano: {plano}\n✅ Status: Assinatura ativa\n🗓️ Próximo vencimento: {vencimento} às {hora}:00\n\nA Social Prime BR agradece pela preferência! 🤝📺",
+    "⭐ SOCIAL PRIME BR ⭐\n\n🧾 COMPROVANTE DE RENOVAÇÃO\n\n👤 Cliente: {nome}\n📅 Data da renovação: {data}\n💰 Valor pago: {valor}\n📦 Plano: {plano}\n✅ Status: Assinatura ativa\n🏷️ Tag do perfil: {tag}\n🗓️ Próximo vencimento: {vencimento} às {hora}:00\n\nA Social Prime BR agradece pela preferência! 🤝📺",
 };
 
 // Previous long emoji defaults. Stored settings still holding exactly one
@@ -317,6 +359,18 @@ async function ensurePixSettings(ctx: Ctx): Promise<void> {
 // default text (pre-emoji or the long emoji version) to the current short
 // defaults, and the stored Pix message when it is still a previous default.
 // Templates the owner edited in Configurações are never overwritten.
+// Comprovante de Renovação ANTES da linha da tag do perfil: painéis que
+// ainda guardam exatamente este modelo (nunca editado pelo dono) são
+// atualizados para o modelo atual, que inclui "🏷️ Tag do perfil: {tag}".
+const PREVIOUS_RENOVACAO_WITHOUT_TAG =
+  "⭐ SOCIAL PRIME BR ⭐\n\n🧾 COMPROVANTE DE RENOVAÇÃO\n\n👤 Cliente: {nome}\n📅 Data da renovação: {data}\n💰 Valor pago: {valor}\n📦 Plano: {plano}\n✅ Status: Assinatura ativa\n🗓️ Próximo vencimento: {vencimento} às {hora}:00\n\nA Social Prime BR agradece pela preferência! 🤝📺";
+
+/** Rótulo da TAG DE PERFIL do cliente (só ela vai no comprovante — nunca
+ *  Equipe, Subdono, Distribuidor, DONO ou BOT). */
+function profileTagLabel(tagStatus: string | null | undefined): string {
+  return tagStatus === "liberada" ? "Tag liberada" : "Aguardando pagamento";
+}
+
 async function ensureEmojiTemplates(ctx: Ctx): Promise<void> {
   const db = ctx.db<typeof schema>();
   const rows = await db.select().from(schema.settings);
@@ -328,6 +382,9 @@ async function ensureEmojiTemplates(ctx: Ctx): Promise<void> {
         await setSetting(ctx, key, DEFAULT_TEMPLATES[kind] ?? oldText);
       }
     }
+  }
+  if (stored.get("tpl_renovacao") === PREVIOUS_RENOVACAO_WITHOUT_TAG) {
+    await setSetting(ctx, "tpl_renovacao", DEFAULT_TEMPLATES.renovacao ?? "");
   }
   if (
     stored.get("pix_message") === OLD_DEFAULT_PIX_MESSAGE ||
@@ -410,6 +467,19 @@ const clientOut = z.object({
   startDate: z.string(),
   dueDate: z.string(),
   periodDays: z.number(),
+  // Teste gratuito liberado pelo dono (1h, 3h ou 6h): qual teste foi
+  // escolhido, quando começou e quando termina (ISO com hora), se ainda
+  // está valendo e quanto tempo falta. Null = nenhum teste registrado.
+  // O teste não é pagamento: não altera dueDate nem tagStatus.
+  test: z
+    .object({
+      hours: z.number(),
+      startedAt: z.string(),
+      endsAt: z.string(),
+      active: z.boolean(),
+      remainingMs: z.number(),
+    })
+    .nullable(),
   notes: z.string(),
   status: z.enum(["em_dia", "proximo", "atrasado"]),
   daysLate: z.number(),
@@ -438,6 +508,16 @@ function toClientOut(
     startDate: row.startDate,
     dueDate: row.dueDate,
     periodDays: row.periodDays,
+    test:
+      row.testHours != null && row.testStartedAt != null && row.testEndsAt != null
+        ? {
+            hours: row.testHours,
+            startedAt: new Date(row.testStartedAt).toISOString(),
+            endsAt: new Date(row.testEndsAt).toISOString(),
+            active: row.testEndsAt > Date.now(),
+            remainingMs: Math.max(0, row.testEndsAt - Date.now()),
+          }
+        : null,
     notes: row.notes,
     status: s.status,
     daysLate: s.daysLate,
@@ -492,6 +572,11 @@ const receiptOut = z.object({
   pixKey: z.string(),
   pixHolder: z.string(),
   pixBank: z.string(),
+  // Tag DE PERFIL do cliente (aguardando_pagamento | liberada) — é só
+  // esta tag que aparece no comprovante e na nota fiscal, junto com os
+  // demais dados do pagamento. Nenhuma outra tag (Equipe, Subdono,
+  // Distribuidor, DONO, BOT) entra no comprovante.
+  tagStatus: z.enum(["aguardando_pagamento", "liberada"]),
   createdAt: z.string(),
   text: z.string(),
 });
@@ -515,6 +600,7 @@ function buildReceiptText(r: {
   pixKey: string;
   pixHolder: string;
   pixBank: string;
+  tagStatus?: string | null;
 }): string {
   const company = r.companyName.trim() || "SOCIAL PRIME BR";
   const lines = [
@@ -526,6 +612,7 @@ function buildReceiptText(r: {
     `💰 Valor: ${fmtBRL(r.amountCents)}`,
     `📅 Data do pagamento: ${fmtDateBR(r.paidAt)}`,
     `💵 Forma de pagamento: ${r.method}`,
+    `🏷️ Tag do perfil: ${profileTagLabel(r.tagStatus)}`,
     `🔄 Novo vencimento: ${fmtDateBR(r.newDueDate)}`,
   ];
   const pixLines: string[] = [];
@@ -537,7 +624,13 @@ function buildReceiptText(r: {
   return lines.join("\n");
 }
 
-function toReceiptOut(row: ReceiptRow): z.infer<typeof receiptOut> {
+function toReceiptOut(
+  row: ReceiptRow,
+  tagStatus: "aguardando_pagamento" | "liberada" = "liberada",
+): z.infer<typeof receiptOut> {
+  // A nota/comprovante só existe para um pagamento CONFIRMADO, e o
+  // pagamento confirmado libera a tag de perfil — por isso o padrão é
+  // "liberada"; quem tem o cliente em mãos passa o tagStatus real dele.
   return {
     id: row.id,
     paymentId: row.paymentId,
@@ -553,8 +646,9 @@ function toReceiptOut(row: ReceiptRow): z.infer<typeof receiptOut> {
     pixKey: row.pixKey,
     pixHolder: row.pixHolder,
     pixBank: row.pixBank,
+    tagStatus,
     createdAt: new Date(row.createdAt).toISOString(),
-    text: buildReceiptText(row),
+    text: buildReceiptText({ ...row, tagStatus }),
   };
 }
 
@@ -611,7 +705,10 @@ async function ensureReceiptForPayment(
 // sent on WhatsApp as a document (the panel shares the PDF and this text
 // together). Also the text of the wa.me fallback link and of the history
 // entry.
-function buildComprovanteCaption(r: ReceiptRow): string {
+function buildComprovanteCaption(
+  r: ReceiptRow,
+  tagStatus: "aguardando_pagamento" | "liberada" = "liberada",
+): string {
   const company = r.companyName.trim() || "SOCIAL PRIME BR";
   const lines = [
     `✅ Comprovante de pagamento — ${company}`,
@@ -620,6 +717,7 @@ function buildComprovanteCaption(r: ReceiptRow): string {
     `💰 Valor pago: ${fmtBRL(r.amountCents)}`,
     `📅 Data do pagamento: ${fmtDateBR(r.paidAt)}`,
     `💵 Forma de pagamento: ${r.method}`,
+    `🏷️ Tag do perfil: ${profileTagLabel(tagStatus)}`,
     `🔄 Assinatura renovada até: ${fmtDateBR(r.newDueDate)}`,
     "Segue o comprovante em arquivo (PDF). Obrigado pela preferência! 👑",
   ];
@@ -2147,7 +2245,7 @@ export const Actions = {
         amountCents = plan.priceCents;
         periodDays = plan.periodDays;
       }
-      const dueDate = args.dueDate ?? addDays(args.startDate, periodDays);
+      const dueDate = args.dueDate ?? addPeriod(args.startDate, periodDays);
       const now = Date.now();
       const inserted = await db
         .insert(schema.clients)
@@ -2229,6 +2327,68 @@ export const Actions = {
           updatedAt: Date.now(),
         })
         .where(eq(schema.clients.id, args.id))
+        .returning();
+      const row = updated[0];
+      if (!row) throw new Error("Cliente não encontrado.");
+      ctx.invalidateQueries();
+      return { client: toClientOut(row, todayStr(), dueSoonDays) };
+    },
+  }),
+
+  startClientTest: defineAction({
+    description:
+      "Starts a free test for a client: 1, 3 or 6 hours from now. Records which test was chosen, the start instant and the end instant on the client row. A test is NOT a payment: it never changes the client's due date or profile tag — the client stays 'aguardando_pagamento' until a payment is confirmed. Starting a new test replaces any previous one.",
+    request: z.object({
+      token: tokenArg,
+      clientId: z.number().int().positive(),
+      hours: z.union([z.literal(1), z.literal(3), z.literal(6)]),
+    }),
+    response: z.object({ client: clientOut }),
+    async handler(ctx, args) {
+      requireAuth(args.token);
+      const db = ctx.db<typeof schema>();
+      const map = await getSettingMap(ctx);
+      const dueSoonDays = Number(map.due_soon_days ?? "5") || 5;
+      const now = Date.now();
+      const updated = await db
+        .update(schema.clients)
+        .set({
+          testHours: args.hours,
+          testStartedAt: now,
+          testEndsAt: now + args.hours * 60 * 60 * 1000,
+          updatedAt: now,
+        })
+        .where(eq(schema.clients.id, args.clientId))
+        .returning();
+      const row = updated[0];
+      if (!row) throw new Error("Cliente não encontrado.");
+      ctx.invalidateQueries();
+      return { client: toClientOut(row, todayStr(), dueSoonDays) };
+    },
+  }),
+
+  endClientTest: defineAction({
+    description:
+      "Ends/clears a client's free test, removing the test record from the client. Does not touch the due date, the profile tag or any payment.",
+    request: z.object({
+      token: tokenArg,
+      clientId: z.number().int().positive(),
+    }),
+    response: z.object({ client: clientOut }),
+    async handler(ctx, args) {
+      requireAuth(args.token);
+      const db = ctx.db<typeof schema>();
+      const map = await getSettingMap(ctx);
+      const dueSoonDays = Number(map.due_soon_days ?? "5") || 5;
+      const updated = await db
+        .update(schema.clients)
+        .set({
+          testHours: null,
+          testStartedAt: null,
+          testEndsAt: null,
+          updatedAt: Date.now(),
+        })
+        .where(eq(schema.clients.id, args.clientId))
         .returning();
       const row = updated[0];
       if (!row) throw new Error("Cliente não encontrado.");
@@ -2494,7 +2654,7 @@ export const Actions = {
 
   registerPayment: defineAction({
     description:
-      "Registers a payment for a client and renews the due date by the plan period (starting from the later of today or the current due date). Confirming the payment also LIBERA the client's profile tag: tagStatus goes from 'aguardando_pagamento' to 'liberada' in the same update. A nota fiscal/recibo for the payment is generated automatically in the same flow (returned as `receipt`) so it can be viewed, downloaded and sent to the client on WhatsApp. The amount is NOT moved to the PC Gamer cofrinho here — that is the separate transferToPcGamer action, triggered by the transfer button inside the client / on the payment confirmation screen.",
+      "Registers a payment for a client and renews the due date by the plan period (starting from the later of today or the current due date; the standard 1/3/6/12-month plans advance by whole calendar months, keeping the same day of month — e.g. due 23/12/2026 + 6 months = 23/06/2027). Confirming the payment also LIBERA the client's profile tag: tagStatus goes from 'aguardando_pagamento' to 'liberada' in the same update. A nota fiscal/recibo for the payment is generated automatically in the same flow (returned as `receipt`) so it can be viewed, downloaded and sent to the client on WhatsApp. The amount is NOT moved to the PC Gamer cofrinho here — that is the separate transferToPcGamer action, triggered by the transfer button inside the client / on the payment confirmation screen.",
     request: z.object({
       token: tokenArg,
       clientId: z.number().int().positive(),
@@ -2526,7 +2686,7 @@ export const Actions = {
 
       const base =
         diffDays(today, client.dueDate) > 0 ? client.dueDate : today;
-      const newDueDate = addDays(base, client.periodDays);
+      const newDueDate = addPeriod(base, client.periodDays);
 
       const inserted = await db
         .insert(schema.payments)
@@ -2639,7 +2799,9 @@ export const Actions = {
         map,
       );
       ctx.invalidateQueries();
-      return { receipt: toReceiptOut(row) };
+      return {
+        receipt: toReceiptOut(row, clientRows[0]?.tagStatus ?? "liberada"),
+      };
     },
   }),
 
@@ -2659,7 +2821,15 @@ export const Actions = {
         .from(schema.receipts)
         .orderBy(desc(schema.receipts.id))
         .limit(args.limit);
-      return { receipts: rows.map(toReceiptOut) };
+      const clientRows = await db
+        .select({ id: schema.clients.id, tagStatus: schema.clients.tagStatus })
+        .from(schema.clients);
+      const tagByClient = new Map(clientRows.map((c) => [c.id, c.tagStatus]));
+      return {
+        receipts: rows.map((r) =>
+          toReceiptOut(r, tagByClient.get(r.clientId) ?? "liberada"),
+        ),
+      };
     },
   }),
 
@@ -2706,7 +2876,7 @@ export const Actions = {
         client.planName,
         map,
       );
-      const receipt = toReceiptOut(row);
+      const receipt = toReceiptOut(row, client.tagStatus);
       const message = receipt.text;
       await db.insert(schema.reminders).values({
         clientId: client.id,
@@ -2726,7 +2896,7 @@ export const Actions = {
 
   sendRenewalConfirmation: defineAction({
     description:
-      "Builds the WhatsApp send of the Comprovante de Renovação — the payment-confirmation message (template editable in Configurações) — for one confirmed payment: client name, renewal date (the payment date), amount paid, plan, status 'Assinatura ativa' and the next due date at 23:55, all filled from that payment's real data. Returns the wa.me link addressed to the client and logs the send in the history as kind 'renovacao'. The message goes out exactly as the saved template reads — no Pix block and no reajuste notice are appended to a confirmation.",
+      "Builds the WhatsApp send of the Comprovante de Renovação — the payment-confirmation message (template editable in Configurações) — for one confirmed payment: client name, renewal date (the payment date), amount paid, plan, status 'Assinatura ativa', the client's PROFILE tag only ({tag} = Tag liberada / Aguardando pagamento — never Equipe, Subdono, Distribuidor, DONO or BOT) and the next due date at 23:55, all filled from that payment's real data. Returns the wa.me link addressed to the client and logs the send in the history as kind 'renovacao'. No Pix block and no reajuste notice are appended to a confirmation.",
     request: z.object({
       token: tokenArg,
       paymentId: z.number().int().positive(),
@@ -2771,14 +2941,28 @@ export const Actions = {
       // (the day the client paid), {vencimento} is the new due date the
       // payment generated, and the due time is fixed at 23:55 — the time
       // in the owner's model — so "{vencimento} às {hora}:00" renders
-      // "27/12/2026 às 23:55:00".
-      const message = template
+      // "27/12/2026 às 23:55:00". {tag} is ONLY the client's profile tag
+      // (Tag liberada / Aguardando pagamento) — no other tag goes here.
+      // If the owner edited the template and removed {tag}, the tag line
+      // is still included (the owner asked for the tag on the
+      // comprovante): it is inserted right before the closing thanks.
+      const tagLabel = profileTagLabel(client.tagStatus);
+      let message = template
         .replaceAll("{hora}", "23:55")
         .replaceAll("{nome}", client.name)
         .replaceAll("{plano}", client.planName || "assinatura")
         .replaceAll("{valor}", fmtBRL(payment.amountCents))
         .replaceAll("{data}", fmtDateBR(payment.paidAt))
+        .replaceAll("{tag}", tagLabel)
         .replaceAll("{vencimento}", fmtDateBR(payment.newDueDate));
+      if (!template.includes("{tag}") && !message.includes("Tag do perfil")) {
+        const tagLine = `🏷️ Tag do perfil: ${tagLabel}`;
+        const thanksAt = message.indexOf("\n\nA Social Prime BR agradece");
+        message =
+          thanksAt >= 0
+            ? `${message.slice(0, thanksAt)}\n${tagLine}${message.slice(thanksAt)}`
+            : `${message}\n${tagLine}`;
+      }
       await db.insert(schema.reminders).values({
         clientId: client.id,
         clientName: client.name,
@@ -2815,7 +2999,9 @@ export const Actions = {
       const map = await getSettingMap(ctx);
       const row = await latestPaymentReceipt(ctx, client, map);
       ctx.invalidateQueries();
-      return { comprovante: row ? toReceiptOut(row) : null };
+      return {
+        comprovante: row ? toReceiptOut(row, client.tagStatus) : null,
+      };
     },
   }),
 
@@ -2851,8 +3037,8 @@ export const Actions = {
           "Este cliente ainda não tem um pagamento confirmado no painel — o comprovante só existe depois que o pagamento é registrado.",
         );
       }
-      const comprovante = toReceiptOut(row);
-      const message = buildComprovanteCaption(row);
+      const comprovante = toReceiptOut(row, client.tagStatus);
+      const message = buildComprovanteCaption(row, client.tagStatus);
       await db.insert(schema.reminders).values({
         clientId: client.id,
         clientName: client.name,
@@ -3148,6 +3334,12 @@ export const Actions = {
         .where(eq(schema.pcGamerEntries.paymentId, payment.id))
         .limit(1);
 
+      const dateClientRows = await db
+        .select({ tagStatus: schema.clients.tagStatus })
+        .from(schema.clients)
+        .where(eq(schema.clients.id, payment.clientId))
+        .limit(1);
+
       ctx.invalidateQueries();
       return {
         payment: {
@@ -3166,7 +3358,9 @@ export const Actions = {
             ? receiptNumberLabel(receiptRow.number)
             : null,
         },
-        receipt: receiptRow ? toReceiptOut(receiptRow) : null,
+        receipt: receiptRow
+          ? toReceiptOut(receiptRow, dateClientRows[0]?.tagStatus ?? "liberada")
+          : null,
       };
     },
   }),
@@ -3688,7 +3882,7 @@ export const Actions = {
         `PC GAMER (cofrinho do Valter): total acumulado ${fmtBRL(pcGamerTotalCents)}${pcGamerGoalCents > 0 ? `; meta ${fmtBRL(pcGamerGoalCents)}; faltam ${fmtBRL(Math.max(0, pcGamerGoalCents - pcGamerTotalCents))}` : "; nenhuma meta definida"}. A transferência para o PC Gamer fica DENTRO de cada cliente: no detalhe do cliente e na tela de confirmação do pagamento tem o botão "Transferir para o PC Gamer", que manda o valor daquele pagamento para o cofrinho (um pagamento só pode ser transferido uma vez).`,
         `LOGS DE PALAVRÕES (moderação das salas de voz Geral e Suporte ao Vivo): ${profanityRows.length === 0 ? "nenhum palavrão registrado até agora" : `total de ${profanityRows.length} palavrão(ões) registrado(s); últimos: ${profanityRows.slice(0, 5).map((e) => `${e.speaker} falou "${e.word}" no canal ${e.channel === "geral-voz" ? "Geral" : "Suporte ao Vivo"} em ${fmtEventWhen(e.createdAt)}`).join("; ")}`}. Banidos dos canais de voz neste momento: ${activeVoiceBanRows.length === 0 ? "ninguém" : activeVoiceBanRows.map((b) => `${b.name} (${b.channel === "geral-voz" ? "Geral" : "Suporte ao Vivo"})`).join("; ")}. TODOS os palavrões falados nas salas de voz ficam registrados na página Logs do painel (categoria Atendimento), com quem falou, qual palavrão, a sala, a data e a hora e se a pessoa foi banida; lá também dá para perdoar quem está banido. Valter (dono) e SOCIAL PRIME BR (staff) são imunes: os palavrões deles não entram no log nem geram banimento.`,
         `SISTEMA UNIFICADO SOCIAL PRIME BR: o bot da Comunidade e a assistente do chat são UM SISTEMA SÓ, com UM CÉREBRO SÓ — você (a assistente que fala com o Valter neste chat) é a mesma SOCIAL PRIME BR que trabalha sozinha na Comunidade, com os mesmos dados reais do painel e as mesmas regras. Sobre planos e preços, Pix, suporte e horários, a resposta é LITERALMENTE A MESMA no chat e na Comunidade, porque sai das mesmas funções do cérebro único. Estado do sistema agora: ${botSwitches.enabled ? "ATIVO" : "PAUSADO"} (respostas automáticas ${botSwitches.autoReply ? "ligadas" : "desligadas"}, moderação de palavrão ${botSwitches.moderation ? "ligada" : "desligada"}, alerta de palavrão ${botSwitches.profanityAlert ? "ligado" : "desligado"}, boas-vindas ${botSwitches.welcome ? "ligadas" : "desligadas"}). O que ela faz sozinha na Comunidade: responde automaticamente nos canais #suporte e #conversa-geral, quando alguém pergunta sobre planos e preços, Pix e pagamento, suporte, horários, saudações e agradecimentos — sempre com os dados reais do painel (planos cadastrados, chave Pix, horário de atendimento); no canal #boas-vindas, ela recebe quem chega com a mensagem de boas-vindas (regras, planos, Pix e suporte) E, na hora em que o Valter cadastra um cliente novo no painel, ela detecta o cadastro e publica no #boas-vindas uma mensagem de boas-vindas com o nome do cliente novo (e o plano dele, quando houver); ela modera o texto de TODOS os canais da Comunidade — mensagem com palavrão recebe um alerta de moderação automática no canal na hora; ela também protege a Comunidade com ANTI-SPAM (proteções ligadas agora: links ${botSwitches.antiSpamLinks ? "SIM" : "não"}, menções ${botSwitches.antiSpamMentions ? "SIM" : "não"}, flood ${botSwitches.antiSpamFlood ? "SIM" : "não"}, repetidas ${botSwitches.antiSpamRepeat ? "SIM" : "não"}): mensagem com link de spam, spam de menções (@everyone/@here ou menções demais), flood (5ª mensagem no canal em 10 segundos) ou texto repetido no canal em 5 minutos é BLOQUEADA antes de ser publicada, ela posta um aviso anti-spam no canal e registra o bloqueio no Painel do Bot — sem banimento e sem registro no #logs, que é só dos palavrões da voz; e nas salas de voz ela modera a fala e bane quem fala palavrão (detalhes na página Logs). Até agora ela já fez ${botAutoCount} ação(ões) automática(s) na Comunidade: ${botReplyCount} resposta(s), ${botModerationCount} alerta(s) de moderação, ${botWelcomeCount} boas-vindas e ${botAntiSpamCount} bloqueio(s) anti-spam; e já respondeu ${botAssistantCount} vez(es) aqui no chat com o Valter${lastBotEvent ? `; a ação mais recente do sistema foi em ${fmtEventWhen(lastBotEvent.createdAt)}: ${lastBotEvent.detail}` : ""}. TUDO — Comunidade e chat — fica registrado junto no histórico do PAINEL DO BOT, a tela separada só do bot (entrada própria na barra lateral, na categoria do bot, e no trilho de ícones), onde o Valter liga/desliga o sistema e cada função (respostas automáticas, boas-vindas, moderação de palavrão, alerta de palavrão e cada proteção anti-spam), edita os textos das respostas automáticas de planos/preços, Pix, suporte e horários, testa o que ela responderia e vê o histórico completo. Com o sistema pausado, o trabalho automático na Comunidade para, mas o chat com o Valter continua: é o mesmo cérebro respondendo direto para ele.`,
-        `COMO O PAINEL FUNCIONA: Início mostra totais; Clientes cadastra/edita/exclui e tem busca — cada cliente tem o botão Comprovante (no cartão dele, na lista, e dentro do detalhe), que gera o COMPROVANTE DE PAGAMENTO do pagamento mais recente já confirmado daquele cliente — NÃO é boleto para pagar: é a prova de que o cliente já pagou, um documento PDF com nome do cliente, plano, valor pago, data do pagamento, forma de pagamento, assinatura renovada até a nova data de vencimento e os dados da SOCIAL PRIME BR — para ver, baixar o PDF e enviar ao cliente pelo WhatsApp COMO ARQUIVO/documento (o botão Enviar comprovante no WhatsApp abre a tela de compartilhar do aparelho com o PDF; em aparelhos sem essa tela, o PDF é baixado e a conversa do cliente abre para anexar o arquivo; o envio fica no histórico como Comprovante de pagamento; se o cliente ainda não tem nenhum pagamento confirmado, o comprovante não existe e o painel avisa); dentro do detalhe de cada cliente ficam os pagamentos dele e o botão de transferir o valor para o PC Gamer; Cobranças lista quem vence e quem está atrasado e tem o botão Cobrar (WhatsApp) com lembrete, aviso de vencimento, cobrança, assinatura vencida, pagamento atrasado, vence em 3 dias e vence em 4 dias; Pagamentos registra Pix, dinheiro, cartão, boleto ou outro e renova o vencimento automaticamente — ao confirmar, o painel gera AUTOMATICAMENTE a nota fiscal/recibo daquele pagamento (número NF sequencial, nome do cliente, plano, valor, data e forma de pagamento e dados da SOCIAL PRIME BR/Pix), que aparece na tela de confirmação e na página Pagamentos para ver, baixar e enviar ao cliente pelo WhatsApp (botão Enviar nota no WhatsApp, mesmo padrão das cobranças); na tela de confirmação do pagamento também aparece o botão Enviar Comprovante de Renovação no WhatsApp, que manda ao cliente a MENSAGEM de confirmação do pagamento — o Comprovante de Renovação: nome do cliente, data da renovação (o dia do pagamento), valor pago, plano, status Assinatura ativa e próximo vencimento às 23:55 — preenchida automaticamente com os dados reais daquele pagamento; o modelo dessa mensagem é editável em Configurações → Mensagens do WhatsApp e o mesmo botão aparece dentro da nota fiscal de cada pagamento em Pagamentos, para reenviar quando precisar; na confirmação do pagamento também aparece o botão de transferir o valor para o PC Gamer; PC Gamer é o cofrinho do Valter: a página mostra o total acumulado, a meta e o histórico de transferências feitas de dentro dos clientes; Relatórios mostra faturamento dos últimos meses, total recebido, pendente e inadimplentes; Configurações guarda a chave Pix, mensagens do WhatsApp e a senha; o botão Enviar Pix manda a chave Pix para cliente novo pelo WhatsApp e, com a opção "Cadastrar este cliente no painel" marcada (já vem marcada), cadastra esse cliente novo na aba Clientes ao mesmo tempo — sem a opção, só o Pix é enviado e o cliente não fica cadastrado. A lista de Clientes sempre recarrega do servidor ao abrir a página e tem o botão Atualizar; se uma busca ou filtro de status estiver ativo, a página avisa quantos clientes estão escondidos e mostra o botão "Ver todos os clientes". REMOVER VALORES: a própria assistente SOCIAL PRIME BR remove valores quando o Valter pede no chat — ele diz o cliente ou o valor (ex.: "remove o pagamento de 30 reais da Luz Lima" ou "tira o valor da Dudinha do PC Gamer"), ela mostra exatamente qual valor encontrou e só remove depois que ele confirma com SIM (responder NÃO cancela e nada é removido); remover um pagamento apaga o pagamento, a nota fiscal dele e o valor dele no PC Gamer, e se ele gerou o vencimento atual do cliente, o vencimento volta para a data anterior; remover um valor do PC Gamer só tira o valor do cofrinho, sem excluir o pagamento, que pode ser transferido de novo depois. O Valter também remove sozinho, direto no painel, quando quiser: em Pagamentos cada pagamento tem o botão de lixeira (Excluir pagamento, com confirmação) e na página PC Gamer cada valor do histórico tem o botão de lixeira para tirar do cofrinho sem excluir o pagamento.`,
+        `COMO O PAINEL FUNCIONA: Início mostra totais; Clientes cadastra/edita/exclui e tem busca — cada cliente tem o botão Comprovante (no cartão dele, na lista, e dentro do detalhe), que gera o COMPROVANTE DE PAGAMENTO do pagamento mais recente já confirmado daquele cliente — NÃO é boleto para pagar: é a prova de que o cliente já pagou, um documento PDF com nome do cliente, a tag de perfil dele (só ela — Tag liberada ou Aguardando pagamento), plano, valor pago, data do pagamento, forma de pagamento, assinatura renovada até a nova data de vencimento e os dados da SOCIAL PRIME BR — para ver, baixar o PDF e enviar ao cliente pelo WhatsApp COMO ARQUIVO/documento (o botão Enviar comprovante no WhatsApp abre a tela de compartilhar do aparelho com o PDF; em aparelhos sem essa tela, o PDF é baixado e a conversa do cliente abre para anexar o arquivo; o envio fica no histórico como Comprovante de pagamento; se o cliente ainda não tem nenhum pagamento confirmado, o comprovante não existe e o painel avisa); dentro do detalhe de cada cliente ficam os pagamentos dele e o botão de transferir o valor para o PC Gamer; Cobranças lista quem vence e quem está atrasado e tem o botão Cobrar (WhatsApp) com lembrete, aviso de vencimento, cobrança, assinatura vencida, pagamento atrasado, vence em 3 dias e vence em 4 dias; Pagamentos registra Pix, dinheiro, cartão, boleto ou outro e renova o vencimento automaticamente — ao confirmar, o painel gera AUTOMATICAMENTE a nota fiscal/recibo daquele pagamento (número NF sequencial, nome do cliente, a tag de perfil dele, plano, valor, data e forma de pagamento e dados da SOCIAL PRIME BR/Pix), que aparece na tela de confirmação e na página Pagamentos para ver, baixar e enviar ao cliente pelo WhatsApp (botão Enviar nota no WhatsApp, mesmo padrão das cobranças); na tela de confirmação do pagamento também aparece o botão Enviar Comprovante de Renovação no WhatsApp, que manda ao cliente a MENSAGEM de confirmação do pagamento — o Comprovante de Renovação: nome do cliente, data da renovação (o dia do pagamento), valor pago, plano, status Assinatura ativa, a tag de perfil do cliente (só ela) e próximo vencimento às 23:55 — preenchida automaticamente com os dados reais daquele pagamento; o modelo dessa mensagem é editável em Configurações → Mensagens do WhatsApp e o mesmo botão aparece dentro da nota fiscal de cada pagamento em Pagamentos, para reenviar quando precisar; na confirmação do pagamento também aparece o botão de transferir o valor para o PC Gamer; PC Gamer é o cofrinho do Valter: a página mostra o total acumulado, a meta e o histórico de transferências feitas de dentro dos clientes; Relatórios mostra faturamento dos últimos meses, total recebido, pendente e inadimplentes; Configurações guarda a chave Pix, mensagens do WhatsApp e a senha; o botão Enviar Pix manda a chave Pix para cliente novo pelo WhatsApp e, com a opção "Cadastrar este cliente no painel" marcada (já vem marcada), cadastra esse cliente novo na aba Clientes ao mesmo tempo — sem a opção, só o Pix é enviado e o cliente não fica cadastrado. A lista de Clientes sempre recarrega do servidor ao abrir a página e tem o botão Atualizar; se uma busca ou filtro de status estiver ativo, a página avisa quantos clientes estão escondidos e mostra o botão "Ver todos os clientes". REMOVER VALORES: a própria assistente SOCIAL PRIME BR remove valores quando o Valter pede no chat — ele diz o cliente ou o valor (ex.: "remove o pagamento de 30 reais da Luz Lima" ou "tira o valor da Dudinha do PC Gamer"), ela mostra exatamente qual valor encontrou e só remove depois que ele confirma com SIM (responder NÃO cancela e nada é removido); remover um pagamento apaga o pagamento, a nota fiscal dele e o valor dele no PC Gamer, e se ele gerou o vencimento atual do cliente, o vencimento volta para a data anterior; remover um valor do PC Gamer só tira o valor do cofrinho, sem excluir o pagamento, que pode ser transferido de novo depois. O Valter também remove sozinho, direto no painel, quando quiser: em Pagamentos cada pagamento tem o botão de lixeira (Excluir pagamento, com confirmação) e na página PC Gamer cada valor do histórico tem o botão de lixeira para tirar do cofrinho sem excluir o pagamento.`,
       ].join("\n");
 
       const historyText = args.history
@@ -3936,7 +4130,7 @@ export const Actions = {
           return "Toda vez que você confirma um pagamento, o painel gera a nota fiscal/recibo dele automaticamente, com nome do cliente, plano, valor, data e forma de pagamento e os dados da SOCIAL PRIME BR. Na tela de confirmação do pagamento e na página Pagamentos você vê a nota, baixa o arquivo dela e toca em Enviar nota no WhatsApp para mandar ao cliente.";
         }
         if (q.includes("renova")) {
-          return "O Comprovante de Renovação é a mensagem de confirmação de pagamento: quando você confirma um pagamento, a tela de confirmação mostra o botão Enviar Comprovante de Renovação no WhatsApp, que manda ao cliente a mensagem com o nome dele, a data da renovação, o valor pago, o plano, o status Assinatura ativa e o próximo vencimento às 23:55 — tudo preenchido com os dados reais daquele pagamento. O modelo da mensagem é editável em Configurações, em Mensagens do WhatsApp, e o mesmo botão aparece dentro da nota fiscal de cada pagamento em Pagamentos.";
+          return "O Comprovante de Renovação é a mensagem de confirmação de pagamento: quando você confirma um pagamento, a tela de confirmação mostra o botão Enviar Comprovante de Renovação no WhatsApp, que manda ao cliente a mensagem com o nome dele, a data da renovação, o valor pago, o plano, o status Assinatura ativa, a tag de perfil dele (só ela — Tag liberada ou Aguardando pagamento) e o próximo vencimento às 23:55 — tudo preenchido com os dados reais daquele pagamento. O modelo da mensagem é editável em Configurações, em Mensagens do WhatsApp, e o mesmo botão aparece dentro da nota fiscal de cada pagamento em Pagamentos.";
         }
         if (q.includes("comprovante") || q.includes("boleto")) {
           return "O comprovante fica na aba Clientes: cada cliente tem o botão Comprovante no cartão dele e dentro do detalhe. Ele NÃO é um boleto para pagar — é a prova do pagamento que o cliente já fez e que está confirmado no painel: um documento PDF com nome do cliente, plano, valor pago, data do pagamento, forma de pagamento, assinatura renovada até a nova data e os dados da SOCIAL PRIME BR. Você pode ver o comprovante, baixar o PDF e tocar em Enviar comprovante no WhatsApp para mandar como arquivo/documento para o cliente. Se o cliente ainda não tem pagamento confirmado, o comprovante só aparece depois que o pagamento for registrado.";

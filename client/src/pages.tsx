@@ -26,6 +26,8 @@ import { AppInstallModal, handleInstallRequest } from "./app-install";
 import { ChartsSection } from "./charts";
 import {
 ClientTagBadge,
+ClientTestBadge,
+ClientTestControls,
 ComprovanteButton,
 ClientFormModal,
 ConfirmDialog,
@@ -148,6 +150,7 @@ function UrgencyGroup({
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="truncate font-medium text-white">{c.name}</p>
                     <ClientTagBadge client={c} />
+                    <ClientTestBadge client={c} />
                   </div>
                   <p className="text-xs text-[var(--dim)]">
                     {c.planName || "Assinatura"} · {fmtBRL(c.amountCents)} · {detail(c)}
@@ -825,7 +828,12 @@ export function ClientsPage({ token }: { token: string }) {
                         </td>
                         <td className="px-4 py-3 text-[#e9e9f6]">{fmtDateBR(c.dueDate)}</td>
                         <td className="px-4 py-3"><StatusBadge client={c} /></td>
-                        <td className="px-4 py-3"><ClientTagBadge client={c} /></td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-col items-start gap-1.5">
+                            <ClientTagBadge client={c} />
+                            <ClientTestBadge client={c} />
+                          </div>
+                        </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center justify-end gap-2">
                             <WhatsAppActions token={token} client={c} compact />
@@ -862,8 +870,9 @@ export function ClientsPage({ token }: { token: string }) {
                       </div>
                       <StatusBadge client={c} />
                     </div>
-                    <div className="mt-2">
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       <ClientTagBadge client={c} />
+                      <ClientTestBadge client={c} />
                     </div>
                     <p className="mt-2 text-sm text-[#e9e9f6]">
                       {c.planName || "Assinatura"} · <strong>{fmtBRL(c.amountCents)}</strong> · vence {fmtDateBR(c.dueDate)}
@@ -1007,6 +1016,12 @@ function ClientDetailModal({
     queryKey: ["pcgamer", token],
     queryFn: () => api.getPcGamer({ token }),
   });
+  // Versão viva do cliente (a prop é um retrato do momento em que o modal
+  // abriu): o teste liberado/encerrado aqui dentro aparece na hora, sem
+  // precisar fechar e reabrir os Detalhes.
+  const allClients = useAllClients(token);
+  const liveClient =
+    allClients.data?.clients.find((c) => c.id === client.id) ?? client;
   const myPayments = (payments.data?.payments ?? []).filter((p) => p.clientId === client.id);
   const myReminders = (reminders.data?.reminders ?? []).filter((r) => r.clientId === client.id);
   const transferredFromClient = myPayments
@@ -1055,6 +1070,7 @@ function ClientDetailModal({
               ? "Tag liberada: o pagamento deste cliente já foi confirmado, então a tag vale no perfil dele(a)."
               : "Tag ainda não liberada: ela entrou no perfil no cadastro como Aguardando pagamento e só é liberada quando o pagamento for confirmado."}
           </p>
+          <ClientTestControls token={token} client={liveClient} />
           {client.notes && (
             <p className="mt-3 rounded-[10px] bg-[rgba(88,101,242,0.08)] px-3 py-2 text-sm text-[#e9e9f6]">
               {client.notes}
@@ -1607,6 +1623,7 @@ export function ChargesPage({ token }: { token: string }) {
                 <p className="font-semibold text-white">{c.name}</p>
                 <StatusBadge client={c} />
                 <ClientTagBadge client={c} />
+                <ClientTestBadge client={c} />
               </div>
               <p className="mt-0.5 text-sm text-[var(--dim)]">
                 {c.planName || "Assinatura"} · {fmtBRL(c.amountCents)} · vence {fmtDateBR(c.dueDate)}

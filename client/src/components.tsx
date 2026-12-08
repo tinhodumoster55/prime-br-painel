@@ -10,6 +10,7 @@ Clock3,
 Copy,
 Download,
 FileText,
+FlaskConical,
 Gamepad2,
 MessageCircle,
 QrCode,
@@ -26,6 +27,8 @@ import {
 centsToInput,
 fmtBRL,
 fmtDateBR,
+fmtDateTimeBR,
+fmtRemaining,
 parseMoneyBR,
 todayISO,
 type Client,
@@ -201,6 +204,156 @@ export function ClientTagBadge({
       Aguardando pagamento
       <Clock3 className="h-3.5 w-3.5 shrink-0" aria-hidden />
     </span>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Teste do cliente — selo e controles do teste gratuito (1h, 3h ou 6h).
+// O teste fica registrado no cliente com início e término; o selo mostra
+// o tempo restante enquanto vale e "teste encerrado" depois que acaba.
+// O teste NÃO é pagamento: não muda vencimento nem a tag do perfil.
+// ---------------------------------------------------------------------------
+
+export function ClientTestBadge({
+  client,
+  className = "",
+}: {
+  client: Pick<Client, "test" | "name">;
+  className?: string;
+}) {
+  const [, setTick] = useState(0);
+  const test = client.test;
+  useEffect(() => {
+    if (!test?.active) return;
+    const id = window.setInterval(() => setTick((t) => t + 1), 30000);
+    return () => window.clearInterval(id);
+  }, [test?.active]);
+  if (!test) return null;
+  const remaining = new Date(test.endsAt).getTime() - Date.now();
+  const active = remaining > 0;
+  if (active) {
+    return (
+      <span
+        className={`inline-flex items-center gap-1.5 rounded-full bg-[rgba(56,189,248,0.14)] px-2.5 py-1 text-xs font-bold whitespace-nowrap text-[#7dd3fc] ring-1 ring-[rgba(56,189,248,0.45)] ${className}`}
+        title={`Teste de ${test.hours}h de ${client.name}: começou ${fmtDateTimeBR(test.startedAt)} e termina ${fmtDateTimeBR(test.endsAt)}`}
+        aria-label={`Teste de ${test.hours} horas em andamento para ${client.name}, faltam ${fmtRemaining(remaining)}`}
+      >
+        <FlaskConical className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        Teste de {test.hours}h · faltam {fmtRemaining(remaining)}
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full bg-[rgba(148,163,184,0.12)] px-2.5 py-1 text-xs font-bold whitespace-nowrap text-[#a5b4c8] ring-1 ring-[rgba(148,163,184,0.35)] ${className}`}
+      title={`O teste de ${test.hours}h de ${client.name} terminou ${fmtDateTimeBR(test.endsAt)}`}
+      aria-label={`Teste de ${test.hours} horas de ${client.name} já encerrado`}
+    >
+      <FlaskConical className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      Teste de {test.hours}h encerrado
+    </span>
+  );
+}
+
+// Caixa de teste nos Detalhes do cliente: mostra o teste registrado
+// (qual, início, término, tempo restante ou encerrado) e os botões para
+// liberar um teste de 1h, 3h ou 6h — ou encerrar/limpar o registro.
+export function ClientTestControls({
+  token,
+  client,
+}: {
+  token: string;
+  client: Client;
+}) {
+  const queryClient = useQueryClient();
+  const [, setTick] = useState(0);
+  const test = client.test;
+  useEffect(() => {
+    if (!test) return;
+    const id = window.setInterval(() => setTick((t) => t + 1), 30000);
+    return () => window.clearInterval(id);
+  }, [test]);
+
+  const start = useMutation({
+    mutationFn: async (hours: 1 | 3 | 6) =>
+      await api.startClientTest({ token, clientId: client.id, hours }),
+    onSuccess: () => void queryClient.invalidateQueries(),
+  });
+  const end = useMutation({
+    mutationFn: async () => await api.endClientTest({ token, clientId: client.id }),
+    onSuccess: () => void queryClient.invalidateQueries(),
+  });
+
+  const remaining = test ? new Date(test.endsAt).getTime() - Date.now() : 0;
+  const active = remaining > 0;
+  const busy = start.isPending || end.isPending;
+
+  return (
+    <div className="mt-4 rounded-[10px] border border-[rgba(56,189,248,0.4)] bg-[rgba(56,189,248,0.07)] px-4 py-3.5">
+      <p className="flex items-center gap-2 text-base font-bold text-white">
+        <FlaskConical className="h-5 w-5 text-[#7dd3fc]" aria-hidden />
+        Teste para o cliente
+      </p>
+      {test ? (
+        <div className="mt-2 text-sm text-[#d6ecfa]">
+          <p>
+            <strong className="text-white">Teste de {test.hours}h</strong>{" "}
+            {active ? (
+              <>
+                em andamento — faltam{" "}
+                <strong className="text-white">{fmtRemaining(remaining)}</strong>.
+              </>
+            ) : (
+              <>já encerrado.</>
+            )}
+          </p>
+          <p className="mt-1">
+            Início: {fmtDateTimeBR(test.startedAt)} · Término:{" "}
+            {fmtDateTimeBR(test.endsAt)}
+          </p>
+        </div>
+      ) : (
+        <p className="mt-1 text-sm text-[#d6ecfa]">
+          Nenhum teste registrado para este cliente.
+        </p>
+      )}
+      <p className="mt-2 text-xs text-[#9fc6e8]">
+        O teste não é pagamento: não muda o vencimento nem a tag do perfil — o
+        cliente continua como Aguardando pagamento até pagar.
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {([1, 3, 6] as const).map((h) => (
+          <button
+            key={h}
+            type="button"
+            disabled={busy}
+            onClick={() => start.mutate(h)}
+            aria-label={`Liberar teste de ${h} hora${h > 1 ? "s" : ""} para ${client.name}`}
+            className="inline-flex items-center gap-1.5 rounded-[9px] bg-gradient-to-b from-[#38bdf8] to-[#0369a1] px-3 py-2 text-sm font-bold text-white transition hover:brightness-110 disabled:opacity-50"
+          >
+            <FlaskConical className="h-4 w-4" aria-hidden />
+            Teste de {h}h
+          </button>
+        ))}
+        {test && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => end.mutate()}
+            aria-label={`Encerrar e limpar o teste de ${client.name}`}
+            className="inline-flex items-center gap-1.5 rounded-[9px] border border-[rgba(148,163,184,0.5)] px-3 py-2 text-sm font-semibold text-[#dbe7f3] transition hover:bg-white/5 disabled:opacity-50"
+          >
+            <X className="h-4 w-4" aria-hidden />
+            {active ? "Encerrar teste" : "Limpar registro"}
+          </button>
+        )}
+      </div>
+      {(start.isError || end.isError) && (
+        <p role="alert" className="mt-2 text-sm text-[#ff8a94]">
+          Não foi possível salvar o teste. Tente de novo.
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -1437,9 +1590,19 @@ export function ComprovanteDocument({ comprovante }: { comprovante: Comprovante 
 
       {/* Payment fields */}
       <div className="px-4 pt-2">
-        <div className="border-t border-neutral-300 py-1.5">
-          <p className={labelCls}>Recebido de (cliente)</p>
-          <p className={`${valueCls} font-bold`}>{comprovante.clientName}</p>
+        <div className="grid grid-cols-5 gap-x-3 border-t border-neutral-300 py-1.5">
+          <div className="col-span-3 min-w-0">
+            <p className={labelCls}>Recebido de (cliente)</p>
+            <p className={`${valueCls} font-bold`}>{comprovante.clientName}</p>
+          </div>
+          <div className="col-span-2 min-w-0">
+            <p className={labelCls}>Tag do perfil</p>
+            <p className={`${valueCls} font-bold`}>
+              {comprovante.tagStatus === "liberada"
+                ? "✅ Tag liberada"
+                : "⏳ Aguardando pagamento"}
+            </p>
+          </div>
         </div>
         <div className="grid grid-cols-5 gap-x-3 border-t border-neutral-300 py-1.5">
           <div className="col-span-3 min-w-0">
@@ -1873,8 +2036,8 @@ export function PaymentModal({
             <p className="mt-1 text-sm text-[#f3e3bb]">
               Envie ao cliente a mensagem de confirmação: nome, data da
               renovação, valor pago, plano, status{" "}
-              <strong className="text-white">Assinatura ativa</strong> e
-              próximo vencimento{" "}
+              <strong className="text-white">Assinatura ativa</strong>, a tag
+              do perfil dele(a) e próximo vencimento{" "}
               <strong className="text-white">
                 {fmtDateBR(done.newDue)} às 23:55
               </strong>{" "}
