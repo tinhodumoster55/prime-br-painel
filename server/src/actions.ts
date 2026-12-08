@@ -89,6 +89,148 @@ function diffDays(from: string, to: string): number {
   );
 }
 
+// ---------------------------------------------------------------------------
+// Prazo do teste — 5 dias úteis para responder/pagar depois que o teste
+// (1h, 3h ou 6h) termina. Regra do dono: quem fez o teste e NÃO confirmou
+// pagamento tem 5 dias úteis, contados a partir do dia em que o teste
+// terminou, para responder. Passado esse prazo sem pagamento, o cliente
+// de teste é excluído automaticamente do painel. Quem já pagou (tag
+// liberada ou qualquer pagamento registrado) NUNCA é excluído por essa
+// regra, e cliente sem teste registrado também nunca é tocado.
+// Dias úteis = segunda a sexta (America/Sao_Paulo). O prazo é derivado
+// do término do teste — não precisa de coluna nova: a data limite é
+// sempre o 5º dia útil depois da data (em São Paulo) do término.
+// ---------------------------------------------------------------------------
+
+const TEST_DEADLINE_BUSINESS_DAYS = 5;
+
+function dateStrInTZ(ms: number): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(
+    new Date(ms),
+  );
+}
+
+function isBusinessDay(dateStr: string): boolean {
+  const dow = parseDay(dateStr).getUTCDay();
+  return dow >= 1 && dow <= 5;
+}
+
+function addBusinessDays(dateStr: string, n: number): string {
+  let cur = dateStr;
+  let added = 0;
+  while (added < n) {
+    cur = addDays(cur, 1);
+    if (isBusinessDay(cur)) added += 1;
+  }
+  return cur;
+}
+
+// Business days in [from, to] counting both ends; 0 when to < from.
+function businessDaysInclusive(from: string, to: string): number {
+  if (diffDays(from, to) < 0) return 0;
+  let count = 0;
+  let cur = from;
+  for (;;) {
+    if (isBusinessDay(cur)) count += 1;
+    if (cur === to) break;
+    cur = addDays(cur, 1);
+  }
+  return count;
+}
+
+type TestDeadline = {
+  // "YYYY-MM-DD" — último dia do prazo (5º dia útil após o término).
+  deadlineDate: string;
+  // ISO instant of the end of the deadline day in America/Sao_Paulo
+  // (23:59:59 at UTC-3, São Paulo has had no DST since 2019).
+  deadlineAt: string;
+  businessDaysRemaining: number;
+  deadlineExpired: boolean;
+};
+
+function testDeadlineOf(testEndsAt: number): TestDeadline {
+  const today = todayStr();
+  const endDate = dateStrInTZ(testEndsAt);
+  const deadlineDate = addBusinessDays(endDate, TEST_DEADLINE_BUSINESS_DAYS);
+  const deadlineAt = new Date(
+    parseDay(deadlineDate).getTime() + 86_400_000 + 3 * 3_600_000 - 1000,
+  ).toISOString();
+  let businessDaysRemaining: number;
+  if (diffDays(today, endDate) >= 0) {
+    // O teste ainda não terminou (ou termina hoje): o prazo inteiro
+    // de 5 dias úteis ainda está por vir.
+    businessDaysRemaining = TEST_DEADLINE_BUSINESS_DAYS;
+  } else if (diffDays(deadlineDate, today) > 0) {
+    businessDaysRemaining = 0;
+  } else {
+    // Contando hoje: no dia do término do prazo falta 1 dia útil.
+    businessDaysRemaining = businessDaysInclusive(today, deadlineDate);
+  }
+  return {
+    deadlineDate,
+    deadlineAt,
+    businessDaysRemaining,
+    deadlineExpired: diffDays(deadlineDate, today) > 0,
+  };
+}
+
+// Exclusão automática do cliente de teste com o prazo vencido. Roda no
+// começo das leituras principais do painel (listClients, getDashboard,
+// askAssistant e na ação própria cleanupExpiredTestClients): é assim que
+// o painel "acorda" e aplica a regra toda vez que o dono abre o painel.
+// Um cliente só é excluído quando TODAS estas condições são verdade:
+//   1. tem um teste registrado (1h, 3h ou 6h) já terminado;
+//   2. a tag do perfil NÃO está liberada;
+//   3. não existe NENHUM pagamento registrado para ele;
+//   4. hoje (America/Sao_Paulo) já passou da data limite de 5 dias úteis.
+// Cliente que pagou ou que nunca fez teste nunca entra na lista.
+// Cada exclusão fica registrada no histórico do sistema (bot_events,
+// kind "sistema"), igual às outras ações automáticas do painel.
+// Nunca lança erro para quem chamou: se algo falhar, a leitura segue e
+// a exclusão é tentada de novo na próxima abertura do painel.
+async function purgeExpiredTestClients(ctx: Ctx): Promise<string[]> {
+  try {
+    const db = ctx.db<typeof schema>();
+    const rows = await db.select().from(schema.clients);
+    const candidates = rows.filter(
+      (r) =>
+        r.testHours != null &&
+        r.testStartedAt != null &&
+        r.testEndsAt != null &&
+        r.testEndsAt <= Date.now() &&
+        r.tagStatus !== "liberada",
+    );
+    if (candidates.length === 0) return [];
+    const paymentRows = await db.select().from(schema.payments);
+    const paidClientIds = new Set(paymentRows.map((p) => p.clientId));
+    const expired = candidates.filter((r) => {
+      if (paidClientIds.has(r.id)) return false;
+      if (r.testEndsAt == null) return false;
+      return testDeadlineOf(r.testEndsAt).deadlineExpired;
+    });
+    const deletedNames: string[] = [];
+    for (const row of expired) {
+      await db.delete(schema.clients).where(eq(schema.clients.id, row.id));
+      deletedNames.push(row.name);
+      try {
+        await logBotEvent(
+          ctx,
+          "sistema",
+          "",
+          `Prazo de teste encerrado: ${row.name}`,
+          `${row.name} fez o teste de ${row.testHours ?? "?"}h, não confirmou pagamento e não respondeu no prazo de ${TEST_DEADLINE_BUSINESS_DAYS} dias úteis (limite ${row.testEndsAt != null ? fmtDateBR(testDeadlineOf(row.testEndsAt).deadlineDate) : ""}). Cliente de teste excluído automaticamente do painel.`,
+        );
+      } catch {
+        // O registro no histórico é best-effort: a exclusão já aconteceu.
+      }
+    }
+    if (deletedNames.length > 0) ctx.invalidateQueries();
+    return deletedNames;
+  } catch {
+    return [];
+  }
+}
+
 function fmtDateBR(s: string): string {
   const [y = "", m = "", d = ""] = s.split("-");
   return `${d}/${m}/${y}`;
@@ -471,6 +613,13 @@ const clientOut = z.object({
   // escolhido, quando começou e quando termina (ISO com hora), se ainda
   // está valendo e quanto tempo falta. Null = nenhum teste registrado.
   // O teste não é pagamento: não altera dueDate nem tagStatus.
+  // Junto vai o PRAZO de 5 dias úteis que começa quando o teste termina:
+  // deadlineDate ("YYYY-MM-DD") é o último dia para o cliente responder
+  // e pagar, deadlineAt é o fim desse dia, businessDaysRemaining é
+  // quantos dias úteis ainda faltam e deadlineExpired diz se o prazo
+  // já venceu (nesse caso o cliente sem pagamento é excluído
+  // automaticamente na próxima leitura do painel — ver
+  // purgeExpiredTestClients). Cliente que já pagou nunca é excluído.
   test: z
     .object({
       hours: z.number(),
@@ -478,6 +627,10 @@ const clientOut = z.object({
       endsAt: z.string(),
       active: z.boolean(),
       remainingMs: z.number(),
+      deadlineDate: z.string(),
+      deadlineAt: z.string(),
+      businessDaysRemaining: z.number(),
+      deadlineExpired: z.boolean(),
     })
     .nullable(),
   notes: z.string(),
@@ -510,13 +663,20 @@ function toClientOut(
     periodDays: row.periodDays,
     test:
       row.testHours != null && row.testStartedAt != null && row.testEndsAt != null
-        ? {
-            hours: row.testHours,
-            startedAt: new Date(row.testStartedAt).toISOString(),
-            endsAt: new Date(row.testEndsAt).toISOString(),
-            active: row.testEndsAt > Date.now(),
-            remainingMs: Math.max(0, row.testEndsAt - Date.now()),
-          }
+        ? (() => {
+            const deadline = testDeadlineOf(row.testEndsAt);
+            return {
+              hours: row.testHours,
+              startedAt: new Date(row.testStartedAt).toISOString(),
+              endsAt: new Date(row.testEndsAt).toISOString(),
+              active: row.testEndsAt > Date.now(),
+              remainingMs: Math.max(0, row.testEndsAt - Date.now()),
+              deadlineDate: deadline.deadlineDate,
+              deadlineAt: deadline.deadlineAt,
+              businessDaysRemaining: deadline.businessDaysRemaining,
+              deadlineExpired: deadline.deadlineExpired,
+            };
+          })()
         : null,
     notes: row.notes,
     status: s.status,
@@ -2096,6 +2256,10 @@ export const Actions = {
     async handler(ctx, args) {
       requireAuth(args.token);
       const db = ctx.db<typeof schema>();
+      // Regra do prazo do teste: exclui automaticamente quem fez o
+      // teste, não pagou e passou dos 5 dias úteis (ver
+      // purgeExpiredTestClients) antes de montar os totais.
+      await purgeExpiredTestClients(ctx);
       await ensureEmojiTemplates(ctx);
       const map = await getSettingMap(ctx);
       const dueSoonDays = Number(map.due_soon_days ?? "5") || 5;
@@ -2173,6 +2337,9 @@ export const Actions = {
     async handler(ctx, args) {
       requireAuth(args.token);
       const db = ctx.db<typeof schema>();
+      // Regra do prazo do teste: quem fez o teste, não pagou e passou
+      // dos 5 dias úteis é excluído automaticamente antes da lista.
+      await purgeExpiredTestClients(ctx);
       const map = await getSettingMap(ctx);
       const dueSoonDays = Number(map.due_soon_days ?? "5") || 5;
       const today = todayStr();
@@ -2337,7 +2504,7 @@ export const Actions = {
 
   startClientTest: defineAction({
     description:
-      "Starts a free test for a client: 1, 3 or 6 hours from now. Records which test was chosen, the start instant and the end instant on the client row. A test is NOT a payment: it never changes the client's due date or profile tag — the client stays 'aguardando_pagamento' until a payment is confirmed. Starting a new test replaces any previous one.",
+      "Starts a free test for a client: 1, 3 or 6 hours from now. Records which test was chosen, the start instant and the end instant on the client row. A test is NOT a payment: it never changes the client's due date or profile tag — the client stays 'aguardando_pagamento' until a payment is confirmed. Starting a new test replaces any previous one. When the test ends, the client has 5 business days (Mon–Fri, America/Sao_Paulo) to answer and pay; the deadline (deadlineDate/businessDaysRemaining) is returned with the test, and if the deadline passes with no payment confirmed, the panel automatically deletes that test client (paid clients and clients without a test are never deleted by this rule).",
     request: z.object({
       token: tokenArg,
       clientId: z.number().int().positive(),
@@ -2394,6 +2561,21 @@ export const Actions = {
       if (!row) throw new Error("Cliente não encontrado.");
       ctx.invalidateQueries();
       return { client: toClientOut(row, todayStr(), dueSoonDays) };
+    },
+  }),
+
+  cleanupExpiredTestClients: defineAction({
+    description:
+      "Applies the test deadline rule right now: deletes every client who took a free test (1h, 3h or 6h), never confirmed a payment (profile tag not liberada and no payment rows) and whose 5-business-day deadline after the test ended has already passed. Returns the names deleted. Paid clients and clients without a test are never deleted. The same purge also runs automatically inside listClients, getDashboard and askAssistant, so opening the panel applies the rule.",
+    request: z.object({ token: tokenArg }),
+    response: z.object({
+      deleted: z.array(z.string()),
+      count: z.number(),
+    }),
+    async handler(ctx, args) {
+      requireAuth(args.token);
+      const deleted = await purgeExpiredTestClients(ctx);
+      return { deleted, count: deleted.length };
     },
   }),
 
@@ -3783,6 +3965,10 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       await ensureEmojiTemplates(ctx);
       await ensureDefaultPlans(ctx);
+      // Regra do prazo do teste aplicada também quando o dono fala com
+      // a assistente: cliente de teste sem pagamento e com o prazo de
+      // 5 dias úteis vencido é excluído antes de montar o contexto.
+      await purgeExpiredTestClients(ctx);
       const map = await getSettingMap(ctx);
       const dueSoonDays = Number(map.due_soon_days ?? "5") || 5;
       const today = todayStr();
@@ -3872,6 +4058,7 @@ export const Actions = {
         `Hoje é ${fmtDateBR(today)}. Empresa: ${map.company_name ?? "SOCIAL PRIME BR"}. Dono: Valter.`,
         `RESUMO: total de clientes ${outs.length}; em dia ${emDia.length}; próximos do vencimento (até ${dueSoonDays} dias) ${proximos.length}; atrasados ${atrasados.length}.`,
         `TAG DO PERFIL DO CLIENTE: cada cliente tem uma tag no perfil. Ao cadastrar (nome, WhatsApp, valor e vencimento), a tag nasce como Aguardando pagamento (${outs.filter((c) => c.tagStatus === "aguardando_pagamento").length} cliente(s) nessa situação agora: ${outs.filter((c) => c.tagStatus === "aguardando_pagamento").map((c) => c.name).join(", ") || "nenhum"}). Só quando o pagamento dele é confirmado no painel a tag é LIBERADA (${outs.filter((c) => c.tagStatus === "liberada").length} liberada(s) agora). A tag aparece no perfil do cliente em Clientes (lista e detalhes) e nas Tags da Comunidade (Aguardando pagamento / Tag liberada). Se todos os pagamentos de um cliente forem apagados, a tag volta para Aguardando pagamento.`,
+        `PRAZO DO TESTE (5 DIAS ÚTEIS): quem faz o teste gratuito de 1h, 3h ou 6h e NÃO confirma pagamento tem 5 dias úteis, contados do término do teste, para responder ao Valter e pagar. Passado esse prazo sem pagamento, o painel exclui esse cliente de teste automaticamente (a exclusão acontece nas leituras do painel e fica registrada no histórico do sistema). Quem já pagou NUNCA é excluído por essa regra, e cliente sem teste também não. Clientes em teste agora: ${outs.filter((c) => c.test != null).map((c) => c.test == null ? "" : `${c.name} — teste de ${c.test.hours}h ${c.test.active ? "em andamento" : "encerrado"}, ${c.tagStatus === "liberada" ? "pagamento confirmado (não será excluído)" : `prazo até ${fmtDateBR(c.test.deadlineDate)}, faltam ${c.test.businessDaysRemaining} dia(s) úteis`}`).join("; ") || "nenhum"}.`,
         `FINANCEIRO: faturamento/recebido neste mês ${fmtBRL(monthRevenueCents)}; total recebido (histórico carregado) ${fmtBRL(totalReceivedCents)}; total pendente (próximos + atrasados) ${fmtBRL(pendingCents)}; total em atraso ${fmtBRL(overdueCents)}.`,
         `CLIENTES ATRASADOS: ${fmtList(atrasados, (c) => `, ${c.daysLate} dia(s) de atraso`)}.`,
         `CLIENTES PRÓXIMOS DO VENCIMENTO: ${fmtList(proximos, (c) => `, faltam ${c.daysUntilDue} dia(s)`)}.`,

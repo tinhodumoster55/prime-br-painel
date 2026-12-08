@@ -3,6 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Bot,
+  CalendarDays,
+  Clock,
+  CreditCard,
+  Crown,
+  Headphones,
   History,
   MessagesSquare,
   Mic,
@@ -13,6 +18,9 @@ import {
   Send,
   ShieldAlert,
   Sparkles,
+  Users,
+  Zap,
+  type LucideIcon,
 } from "lucide-react";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
@@ -124,12 +132,35 @@ const HISTORY_FILTERS: { id: HistoryFilter; label: string }[] = [
   { id: "sistema", label: "Sistema" },
 ];
 
+// Perguntas rápidas da Central BOT + IA — as mesmas do chat da
+// assistente. Tocar numa delas abre o chat já fazendo a pergunta, e a
+// resposta vem dos dados reais do painel (askAssistant).
+const CENTRAL_QUICK_QUESTIONS: {
+  label: string;
+  question: string;
+  icon: LucideIcon;
+  iconClass: string;
+}[] = [
+  { label: "Quem está atrasado?", question: "Quem está atrasado?", icon: Users, iconClass: "text-[#38bdf8]" },
+  { label: "Quem vence em breve?", question: "Quem vence em breve?", icon: Clock, iconClass: "text-[#22d3ee]" },
+  { label: "Quanto recebi este mês?", question: "Quanto recebi este mês?", icon: CalendarDays, iconClass: "text-[#38bdf8]" },
+  { label: "Qual é o meu Pix?", question: "Qual é o meu Pix?", icon: CreditCard, iconClass: "text-[#22d3ee]" },
+  { label: "Meus Planos", question: "Quais são meus planos?", icon: Crown, iconClass: "text-[#f0b232]" },
+  { label: "Falar com Suporte", question: "Falar com suporte", icon: Headphones, iconClass: "text-[#c4b5fd]" },
+];
+
 export function BotPage({
   token,
   go,
+  onAskAssistant,
+  onOpenAssistant,
 }: {
   token: string;
   go?: (p: Page) => void;
+  // Abre o chat da assistente já fazendo esta pergunta (Central BOT + IA).
+  onAskAssistant?: (question: string) => void;
+  // Abre o chat da assistente (conversa por voz começa sozinha).
+  onOpenAssistant?: () => void;
 }) {
   const queryClient = useQueryClient();
   const [settingsError, setSettingsError] = useState<string | null>(null);
@@ -275,7 +306,7 @@ export function BotPage({
   ) => (
     <div className="rounded-[8px] bg-white/5 px-4 py-3.5">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="min-w-0 flex-1 text-[15px] font-semibold text-white">
+        <p className="w-full min-w-0 text-[15px] font-semibold text-white sm:w-auto sm:flex-1">
           {title}
         </p>
         {value.trim() ? (
@@ -359,21 +390,28 @@ export function BotPage({
 
   return (
     <div className="vscroll min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto grid w-full max-w-5xl gap-5 px-3 py-4 sm:px-5 sm:py-5">
-        {/* Cabeçalho do painel próprio do bot */}
+      {/* pb-28 no celular: respiro para a barra flutuante do aparelho
+          nunca cobrir o último cartão/botão (no desktop volta ao normal,
+          lg:pb-5) — mesmo padrão das outras páginas do painel. */}
+      <div className="mx-auto grid w-full max-w-5xl gap-5 px-3 pt-4 pb-28 sm:px-5 sm:pt-5 lg:pb-5">
+        {/* Cabeçalho do painel próprio do bot. No celular os dois botões
+            dividem a primeira linha e o título/texto ocupa uma linha
+            inteira embaixo (w-full): com flex-1 puro (base 0%) o bloco de
+            texto nunca quebrava de linha e ficava espremido na sobra ao
+            lado do botão — a causa do texto em coluna estreita no print. */}
         <div className="flex flex-wrap items-center gap-3">
           {go && (
             <button
               type="button"
               onClick={() => go("inicio")}
               aria-label="Voltar ao painel de cobrança"
-              className="flex shrink-0 items-center gap-2 rounded-[8px] border border-[var(--border)] px-3 py-2 text-sm font-semibold text-white transition hover:bg-white/5"
+              className="order-1 flex shrink-0 items-center gap-2 rounded-[8px] border border-[var(--border)] px-3 py-2 text-sm font-semibold text-white transition hover:bg-white/5"
             >
               <ArrowLeft className="h-4 w-4" aria-hidden />
               Painel de cobrança
             </button>
           )}
-          <div className="min-w-0 flex-1">
+          <div className="order-3 w-full min-w-0 sm:order-2 sm:w-auto sm:flex-1">
             <h2 className="font-display text-[22px] font-semibold tracking-wide text-white uppercase">
               Painel do Bot — SOCIAL PRIME BR
             </h2>
@@ -392,7 +430,7 @@ export function BotPage({
           <button
             type="button"
             onClick={() => void state.refetch()}
-            className="flex shrink-0 items-center gap-2 rounded-[8px] border border-[var(--border)] px-3 py-2 text-sm font-semibold text-white transition hover:bg-white/5"
+            className="order-2 ml-auto flex shrink-0 items-center gap-2 rounded-[8px] border border-[var(--border)] px-3 py-2 text-sm font-semibold text-white transition hover:bg-white/5 sm:order-3 sm:ml-0"
           >
             <RefreshCw
               className={`h-4 w-4 ${state.isFetching ? "animate-spin" : ""}`}
@@ -402,15 +440,101 @@ export function BotPage({
           </button>
         </div>
 
+        {/* Central BOT + IA — o visual novo da área (referência do
+            Valter): preto com neon azul/roxo, avatar com brilho, status
+            online, conversa por voz e as perguntas rápidas que abrem o
+            chat já perguntando. É a mesma assistente do trilho — um
+            sistema só, com os dados reais do painel. */}
+        <section
+          aria-label="Central BOT + IA"
+          className="relative overflow-hidden rounded-[20px] border border-[rgba(96,120,255,0.55)] bg-[#05050f] p-5 shadow-[0_0_0_1px_rgba(168,85,247,0.25),0_0_38px_rgba(88,101,242,0.30)]"
+        >
+          <div
+            className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-[radial-gradient(ellipse_at_top_left,rgba(37,99,255,0.32),transparent_60%),radial-gradient(ellipse_at_top_right,rgba(168,85,247,0.28),transparent_60%)]"
+            aria-hidden
+          />
+          <div className="relative flex flex-col items-center gap-4 text-center sm:flex-row sm:items-start sm:text-left">
+            <div className="relative shrink-0">
+              <span
+                className="absolute -inset-1.5 rounded-full bg-[conic-gradient(from_120deg,#2563ff,#a855f7,#ec4899,#2563ff)] opacity-70 blur-[6px]"
+                aria-hidden
+              />
+              <img
+                src={logoUrl}
+                alt="SOCIAL PRIME BR"
+                className="relative h-[76px] w-[76px] rounded-full border-2 border-[rgba(120,140,255,0.8)] object-cover shadow-[0_0_22px_rgba(88,101,242,0.55)]"
+              />
+              <span
+                className={`absolute right-0.5 bottom-0.5 h-3.5 w-3.5 rounded-full border-2 border-[#05050f] ${enabled ? "bg-[#22e07a]" : "bg-[#f23f43]"}`}
+                aria-hidden
+              />
+            </div>
+            <div className="w-full min-w-0 sm:flex-1">
+              <p className="flex flex-wrap items-center justify-center gap-2 text-lg font-bold text-white sm:justify-start">
+                Central BOT + IA <BotTag />
+              </p>
+              {/* Linha de status em texto corrido (NÃO flex): dentro de um
+                  flex, cada trecho de texto vira um item anônimo e os
+                  trechos se espremem em mini-colunas lado a lado — era o
+                  que o print mostrava. Como parágrafo comum, o texto
+                  quebra de linha usando a largura inteira do cartão. */}
+              <p className="mt-0.5 text-[13px] leading-snug text-[var(--dim)]">
+                <span
+                  className={`mr-1.5 inline-block h-2 w-2 rounded-full align-middle ${enabled ? "bg-[#22e07a]" : "bg-[#f23f43]"}`}
+                  aria-hidden
+                />
+                Assistente Virtual{" "}
+                <span className={`font-bold ${enabled ? "text-[#22e07a]" : "text-[#ff8589]"}`}>
+                  {state.isPending ? "…" : enabled ? "Online" : "Pausada"}
+                </span>{" "}
+                · consulta os dados reais do painel
+              </p>
+              <p className="mx-auto mt-1.5 max-w-xl text-sm leading-snug text-[var(--dim)] sm:mx-0">
+                Pergunte por voz ou por texto sobre clientes, atrasados,
+                vencimentos, pagamentos, planos e Pix — ela responde com o
+                que está cadastrado, sem inventar nada.
+              </p>
+              {onOpenAssistant && (
+                <button
+                  type="button"
+                  onClick={onOpenAssistant}
+                  className="mt-3 flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#2563ff] to-[#a855f7] px-4 py-2.5 text-sm font-bold text-white shadow-[0_0_18px_rgba(88,101,242,0.5)] transition hover:brightness-110 sm:w-auto"
+                >
+                  <Mic className="h-4.5 w-4.5" aria-hidden />
+                  Conversar por voz com a IA
+                </button>
+              )}
+            </div>
+          </div>
+          <p className="relative mt-4 mb-2 flex items-center gap-1.5 text-[12px] font-bold tracking-[0.05em] text-white uppercase">
+            <Zap className="h-4 w-4 text-[#22d3ee]" aria-hidden />
+            Perguntas rápidas — toque e ela responde
+          </p>
+          <div className="relative grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {CENTRAL_QUICK_QUESTIONS.map((q) => (
+              <button
+                key={q.label}
+                type="button"
+                onClick={() => onAskAssistant?.(q.question)}
+                disabled={!onAskAssistant}
+                className="flex min-h-[3rem] items-center gap-2.5 rounded-[14px] border border-[rgba(96,120,255,0.45)] bg-[rgba(20,20,48,0.85)] px-3 py-2.5 text-left text-[13.5px] leading-tight font-semibold text-[#e9e9f6] shadow-[0_0_10px_rgba(88,101,242,0.15)] transition hover:border-[rgba(120,140,255,0.8)] hover:bg-[rgba(38,38,84,0.9)] disabled:opacity-50"
+              >
+                <q.icon className={`h-5 w-5 shrink-0 ${q.iconClass}`} aria-hidden />
+                <span>{q.label}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+
         {/* Status + master switch */}
         <section className="panel-metal p-5">
           <div className="flex flex-wrap items-center gap-4">
             <img
               src={logoUrl}
               alt=""
-              className="h-14 w-14 shrink-0 rounded-full object-cover"
+              className="order-1 h-14 w-14 shrink-0 rounded-full object-cover"
             />
-            <div className="min-w-0 flex-1">
+            <div className="order-3 w-full min-w-0 sm:order-2 sm:w-auto sm:flex-1">
               <p className="flex flex-wrap items-center gap-2 text-lg font-bold text-white">
                 SOCIAL PRIME BR <BotTag />
               </p>
@@ -438,7 +562,7 @@ export function BotPage({
                 </span>
               </p>
             </div>
-            <div className="flex items-center gap-2.5">
+            <div className="order-2 ml-auto flex items-center gap-2.5 sm:order-3 sm:ml-0">
               <span className="text-sm font-semibold text-white">
                 {enabled ? "Ligado" : "Desligado"}
               </span>
@@ -723,7 +847,7 @@ export function BotPage({
                 id="bot-test-channel"
                 value={testChannel}
                 onChange={(e) => setTestChannel(e.target.value as CommunityChannel)}
-                className="input-dark w-auto"
+                className="input-dark w-auto max-w-full"
               >
                 <option value="suporte">#suporte</option>
                 <option value="geral">#conversa-geral</option>
@@ -733,7 +857,7 @@ export function BotPage({
                 <option value="novidades">#novidades</option>
                 <option value="regras">#regras</option>
               </select>
-              <div className="min-w-[200px] flex-1">
+              <div className="order-2 w-full min-w-0 sm:order-none sm:w-auto sm:flex-1">
                 <label className="sr-only" htmlFor="bot-test-message">
                   Mensagem de teste
                 </label>
@@ -749,7 +873,7 @@ export function BotPage({
               <button
                 type="submit"
                 disabled={test.isPending}
-                className="flex shrink-0 items-center gap-2 rounded-[8px] bg-[#5865f2] px-4 py-2 text-sm font-bold text-white transition hover:bg-[#4752c4] disabled:opacity-60"
+                className="order-3 flex shrink-0 items-center justify-center gap-2 rounded-[8px] bg-[#5865f2] px-4 py-2 text-sm font-bold text-white transition hover:bg-[#4752c4] disabled:opacity-60 max-sm:w-full sm:order-none"
               >
                 <Send className="h-4 w-4" aria-hidden />
                 {test.isPending ? "Testando…" : "Ver resposta dela"}

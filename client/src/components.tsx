@@ -184,7 +184,7 @@ export function ClientTagBadge({
   if (client.tagStatus === "liberada") {
     return (
       <span
-        className={`inline-flex items-center gap-1.5 rounded-full bg-[rgba(35,165,89,0.16)] px-2.5 py-1 text-xs font-bold whitespace-nowrap text-[#7be495] ring-1 ring-[rgba(35,165,89,0.45)] ${className}`}
+        className={`inline-flex items-center justify-center gap-2.5 rounded-full bg-[rgba(35,165,89,0.16)] px-4 py-1.5 text-xs font-bold whitespace-nowrap text-[#7be495] ring-1 ring-[rgba(35,165,89,0.45)] ${className}`}
         title={`Tag de ${client.name} liberada — pagamento confirmado${client.planName ? ` · plano ${client.planName}` : ""}`}
         aria-label={`Tag liberada de ${client.name}`}
       >
@@ -196,7 +196,7 @@ export function ClientTagBadge({
   }
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border border-dashed border-[rgba(240,178,50,0.65)] bg-[rgba(240,178,50,0.12)] px-2.5 py-1 text-xs font-bold whitespace-nowrap text-[#ffd97a] ${className}`}
+      className={`inline-flex items-center justify-center gap-2.5 rounded-full border border-dashed border-[rgba(240,178,50,0.65)] bg-[rgba(240,178,50,0.12)] px-4 py-1.5 text-xs font-bold whitespace-nowrap text-[#ffd97a] ${className}`}
       title={`Tag de ${client.name} aguardando pagamento — só é liberada quando o pagamento for confirmado`}
       aria-label={`Tag de ${client.name} aguardando pagamento`}
     >
@@ -212,13 +212,20 @@ export function ClientTagBadge({
 // O teste fica registrado no cliente com início e término; o selo mostra
 // o tempo restante enquanto vale e "teste encerrado" depois que acaba.
 // O teste NÃO é pagamento: não muda vencimento nem a tag do perfil.
+// PRAZO DE 5 DIAS ÚTEIS: quando o teste termina sem pagamento
+// confirmado, começa o prazo de 5 dias úteis para o cliente responder e
+// pagar (o servidor calcula deadlineDate/businessDaysRemaining). O selo
+// vira o prazo — âmbar enquanto há tempo, vermelho quando faltam 2 dias
+// úteis ou menos — e, passado o prazo sem pagamento, o painel exclui
+// esse cliente de teste automaticamente. Quem já pagou (tag liberada)
+// nunca é excluído: o selo dele segue o cinza de "teste encerrado".
 // ---------------------------------------------------------------------------
 
 export function ClientTestBadge({
   client,
   className = "",
 }: {
-  client: Pick<Client, "test" | "name">;
+  client: Pick<Client, "test" | "name" | "tagStatus">;
   className?: string;
 }) {
   const [, setTick] = useState(0);
@@ -234,8 +241,8 @@ export function ClientTestBadge({
   if (active) {
     return (
       <span
-        className={`inline-flex items-center gap-1.5 rounded-full bg-[rgba(56,189,248,0.14)] px-2.5 py-1 text-xs font-bold whitespace-nowrap text-[#7dd3fc] ring-1 ring-[rgba(56,189,248,0.45)] ${className}`}
-        title={`Teste de ${test.hours}h de ${client.name}: começou ${fmtDateTimeBR(test.startedAt)} e termina ${fmtDateTimeBR(test.endsAt)}`}
+        className={`inline-flex items-center justify-center gap-2 rounded-full bg-[rgba(56,189,248,0.14)] px-3.5 py-1.5 text-xs font-bold whitespace-nowrap text-[#7dd3fc] ring-1 ring-[rgba(56,189,248,0.45)] ${className}`}
+        title={`Teste de ${test.hours}h de ${client.name}: começou ${fmtDateTimeBR(test.startedAt)} e termina ${fmtDateTimeBR(test.endsAt)}. Quando terminar, começa o prazo de 5 dias úteis para responder e pagar — até ${fmtDateBR(test.deadlineDate)}.`}
         aria-label={`Teste de ${test.hours} horas em andamento para ${client.name}, faltam ${fmtRemaining(remaining)}`}
       >
         <FlaskConical className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -243,9 +250,33 @@ export function ClientTestBadge({
       </span>
     );
   }
+  if (client.tagStatus !== "liberada") {
+    const days = test.businessDaysRemaining;
+    const urgent = days <= 2;
+    const daysText =
+      days === 1 ? "falta 1 dia útil" : `faltam ${days} dias úteis`;
+    return (
+      <span
+        className={`inline-flex items-center justify-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-bold whitespace-nowrap ring-1 ${
+          urgent
+            ? "bg-[rgba(242,63,67,0.16)] text-[#ff8a94] ring-[rgba(242,63,67,0.55)]"
+            : "bg-[rgba(240,178,50,0.14)] text-[#ffc531] ring-[rgba(240,178,50,0.5)]"
+        } ${className}`}
+        title={`O teste de ${test.hours}h de ${client.name} terminou ${fmtDateTimeBR(test.endsAt)} e ele ainda não pagou. Prazo de 5 dias úteis para responder e pagar: até ${fmtDateBR(test.deadlineDate)} (${daysText}). Passado o prazo sem pagamento, o painel exclui este cliente de teste automaticamente.`}
+        aria-label={`Prazo do teste de ${client.name}: responder e pagar até ${fmtDateBR(test.deadlineDate)}, ${daysText}`}
+      >
+        {urgent ? (
+          <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        ) : (
+          <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        )}
+        Prazo do teste: até {fmtDateBR(test.deadlineDate)} · {daysText}
+      </span>
+    );
+  }
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full bg-[rgba(148,163,184,0.12)] px-2.5 py-1 text-xs font-bold whitespace-nowrap text-[#a5b4c8] ring-1 ring-[rgba(148,163,184,0.35)] ${className}`}
+      className={`inline-flex items-center justify-center gap-2 rounded-full bg-[rgba(148,163,184,0.12)] px-3.5 py-1.5 text-xs font-bold whitespace-nowrap text-[#a5b4c8] ring-1 ring-[rgba(148,163,184,0.35)] ${className}`}
       title={`O teste de ${test.hours}h de ${client.name} terminou ${fmtDateTimeBR(test.endsAt)}`}
       aria-label={`Teste de ${test.hours} horas de ${client.name} já encerrado`}
     >
@@ -311,6 +342,51 @@ export function ClientTestControls({
             Início: {fmtDateTimeBR(test.startedAt)} · Término:{" "}
             {fmtDateTimeBR(test.endsAt)}
           </p>
+          {/* Prazo de 5 dias úteis depois do teste (regra do dono) */}
+          {client.tagStatus === "liberada" ? (
+            <p className="mt-2 rounded-[8px] bg-[rgba(35,165,89,0.14)] px-3 py-2 text-[13px] font-semibold text-[#4ade80] ring-1 ring-[rgba(35,165,89,0.4)]">
+              Pagamento confirmado — a tag deste cliente está liberada, então
+              o prazo do teste NÃO exclui ele do painel.
+            </p>
+          ) : active ? (
+            <p className="mt-2 rounded-[8px] bg-[rgba(240,178,50,0.1)] px-3 py-2 text-[13px] text-[#ffe1a1] ring-1 ring-[rgba(240,178,50,0.35)]">
+              Quando o teste terminar, começa o prazo de{" "}
+              <strong className="text-white">5 dias úteis</strong> para este
+              cliente responder e pagar:{" "}
+              <strong className="text-white">
+                até {fmtDateBR(test.deadlineDate)}
+              </strong>
+              . Se o prazo acabar sem pagamento confirmado, o painel exclui
+              este cliente de teste automaticamente.
+            </p>
+          ) : (
+            <div
+              className={`mt-2 rounded-[8px] px-3 py-2 text-[13px] ring-1 ${
+                test.businessDaysRemaining <= 2
+                  ? "bg-[rgba(242,63,67,0.13)] text-[#ffb3ba] ring-[rgba(242,63,67,0.5)]"
+                  : "bg-[rgba(240,178,50,0.1)] text-[#ffe1a1] ring-[rgba(240,178,50,0.35)]"
+              }`}
+              role={test.businessDaysRemaining <= 2 ? "alert" : undefined}
+            >
+              <p className="font-semibold">
+                {test.businessDaysRemaining <= 2 ? "⚠️ " : ""}Prazo para
+                responder e pagar:{" "}
+                <strong className="text-white">
+                  até {fmtDateBR(test.deadlineDate)}
+                </strong>{" "}
+                —{" "}
+                {test.businessDaysRemaining === 1
+                  ? "falta 1 dia útil"
+                  : `faltam ${test.businessDaysRemaining} dias úteis`}
+                .
+              </p>
+              <p className="mt-1">
+                {test.businessDaysRemaining <= 2
+                  ? "O prazo está acabando: se ele não responder e não pagar até essa data, o painel exclui este cliente de teste automaticamente."
+                  : "Se ele não responder e não pagar até essa data, o painel exclui este cliente de teste automaticamente."}
+              </p>
+            </div>
+          )}
         </div>
       ) : (
         <p className="mt-1 text-sm text-[#d6ecfa]">
@@ -319,7 +395,11 @@ export function ClientTestControls({
       )}
       <p className="mt-2 text-xs text-[#9fc6e8]">
         O teste não é pagamento: não muda o vencimento nem a tag do perfil — o
-        cliente continua como Aguardando pagamento até pagar.
+        cliente continua como Aguardando pagamento até pagar. Depois que o
+        teste termina, ele tem 5 dias úteis para responder e pagar; sem
+        pagamento nesse prazo, o cliente de teste é excluído
+        automaticamente. Quem já pagou ou nunca fez teste nunca é excluído
+        por essa regra.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         {([1, 3, 6] as const).map((h) => (
@@ -361,22 +441,106 @@ export function StatusBadge({ client }: { client: Client }) {
   if (client.status === "em_dia") {
     return (
       <span className="inline-flex items-center gap-1.5 rounded-full bg-[rgba(34,224,122,0.14)] px-2.5 py-1 text-xs font-semibold text-[#22e07a]">
-        <span aria-hidden>{TAG_EMOJI.em_dia}</span> Em Dia
+        <span className="h-2 w-2 shrink-0 rounded-full bg-[#22e07a] shadow-[0_0_6px_rgba(34,224,122,0.9)]" aria-hidden /> Em Dia
       </span>
     );
   }
   if (client.status === "proximo") {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-[rgba(255,197,49,0.14)] px-2.5 py-1 text-xs font-semibold text-[#ffc531]">
-        <span aria-hidden>{TAG_EMOJI.vence_em_breve}</span>
-        {client.daysUntilDue === 0 ? "Vence hoje" : `Em ${client.daysUntilDue}d`}
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-[rgba(255,140,66,0.15)] px-2.5 py-1 text-xs font-semibold text-[#ffa25e]">
+        <span className="h-2 w-2 shrink-0 rounded-full bg-[#ff8c42] shadow-[0_0_6px_rgba(255,140,66,0.9)]" aria-hidden />
+        {client.daysUntilDue === 0 ? "Vence hoje" : `Vence em ${client.daysUntilDue}d`}
       </span>
     );
   }
   return (
     <span className="inline-flex items-center gap-1.5 rounded-full bg-[rgba(255,71,87,0.14)] px-2.5 py-1 text-xs font-semibold text-[#ff6b7a]">
-      <span aria-hidden>{TAG_EMOJI.atrasados}</span>
+      <span className="h-2 w-2 shrink-0 rounded-full bg-[#f23f43] shadow-[0_0_6px_rgba(242,63,67,0.9)]" aria-hidden />
       Atrasado {client.daysLate}d
+    </span>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Situação visual do cliente — as 4 cores pedidas pelo Valter para a área
+// de Clientes: 🟢 Em dia (verde), 🟡 Aguardando pagamento (amarelo),
+// 🟠 Vence em breve (laranja), 🔴 Atrasado (vermelho). Derivada SÓ dos
+// dados reais do cliente: o status da assinatura (em_dia/proximo/
+// atrasado, calculado do vencimento) e a tag do perfil
+// (aguardando_pagamento/liberada). Prioridade: atrasado vence tudo;
+// aguardando pagamento (tag ainda não liberada) vem antes de vence em
+// breve/em dia, porque é a pendência que o dono precisa resolver.
+// ---------------------------------------------------------------------------
+
+export type ClientVisualStatus = "em_dia" | "aguardando" | "proximo" | "atrasado";
+
+export function visualStatusOf(
+  client: Pick<Client, "status" | "tagStatus">,
+): ClientVisualStatus {
+  if (client.status === "atrasado") return "atrasado";
+  if (client.tagStatus === "aguardando_pagamento") return "aguardando";
+  if (client.status === "proximo") return "proximo";
+  return "em_dia";
+}
+
+export const VISUAL_STATUS_META: Record<
+  ClientVisualStatus,
+  { label: string; dot: string; text: string; bg: string; ring: string }
+> = {
+  em_dia: {
+    label: "Em dia",
+    dot: "#22e07a",
+    text: "text-[#22e07a]",
+    bg: "bg-[rgba(34,224,122,0.13)]",
+    ring: "ring-[rgba(34,224,122,0.4)]",
+  },
+  aguardando: {
+    label: "Aguardando pagamento",
+    dot: "#f0b232",
+    text: "text-[#ffd97a]",
+    bg: "bg-[rgba(240,178,50,0.13)]",
+    ring: "ring-[rgba(240,178,50,0.45)]",
+  },
+  proximo: {
+    label: "Vence em breve",
+    dot: "#ff8c42",
+    text: "text-[#ffa25e]",
+    bg: "bg-[rgba(255,140,66,0.14)]",
+    ring: "ring-[rgba(255,140,66,0.45)]",
+  },
+  atrasado: {
+    label: "Atrasado",
+    dot: "#f23f43",
+    text: "text-[#ff6b7a]",
+    bg: "bg-[rgba(242,63,67,0.13)]",
+    ring: "ring-[rgba(242,63,67,0.45)]",
+  },
+};
+
+/** Selo da situação visual (4 cores) usado nos cartões da área de Clientes. */
+export function VisualStatusBadge({ client }: { client: Client }) {
+  const vs = visualStatusOf(client);
+  const meta = VISUAL_STATUS_META[vs];
+  const detail =
+    vs === "proximo"
+      ? client.daysUntilDue === 0
+        ? " · hoje"
+        : ` · em ${client.daysUntilDue}d`
+      : vs === "atrasado"
+        ? ` · ${client.daysLate}d`
+        : "";
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-bold whitespace-nowrap ring-1 ${meta.bg} ${meta.text} ${meta.ring}`}
+      aria-label={`Situação de ${client.name}: ${meta.label}${detail}`}
+    >
+      <span
+        className="h-2 w-2 shrink-0 rounded-full"
+        style={{ background: meta.dot, boxShadow: `0 0 6px ${meta.dot}` }}
+        aria-hidden
+      />
+      {meta.label}
+      {detail}
     </span>
   );
 }
@@ -609,7 +773,7 @@ export function WhatsAppActions({
         onClick={() => handle("vence_hoje")}
         disabled={send.isPending}
         aria-label={`Enviar mensagem Vence Hoje no WhatsApp para ${client.name}`}
-        className={`inline-flex items-center justify-center gap-1.5 rounded-[10px] bg-gradient-to-b from-[#ffc531] to-[#e09c00] font-bold whitespace-nowrap text-[#101024] shadow-[0_0_12px_rgba(255,197,49,0.35)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 ${
+        className={`inline-flex items-center justify-center gap-2 rounded-[10px] bg-gradient-to-b from-[#ffc531] to-[#e09c00] font-bold whitespace-nowrap text-[#101024] shadow-[0_0_12px_rgba(255,197,49,0.35)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 ${
           compact ? "px-3 py-1.5 text-sm" : "px-3.5 py-2 text-sm"
         } ${rowOnMobile ? "min-w-0 flex-1 sm:flex-none" : ""}`}
       >
@@ -622,7 +786,7 @@ export function WhatsAppActions({
         onClick={toggle}
         aria-expanded={open}
         aria-label={`Enviar mensagem no WhatsApp para ${client.name}`}
-        className={`inline-flex items-center justify-center gap-1.5 rounded-[10px] bg-gradient-to-b from-[#2bd95e] to-[#12a63c] font-semibold whitespace-nowrap text-white shadow-[0_0_12px_rgba(34,224,122,0.3)] transition hover:brightness-110 ${
+        className={`inline-flex items-center justify-center gap-2 rounded-[10px] bg-gradient-to-b from-[#2bd95e] to-[#12a63c] font-semibold whitespace-nowrap text-white shadow-[0_0_12px_rgba(34,224,122,0.3)] transition hover:brightness-110 ${
           compact ? "px-3 py-1.5 text-sm" : "px-3.5 py-2 text-sm"
         } ${rowOnMobile ? "min-w-0 flex-1 sm:flex-none" : ""}`}
       >
@@ -1066,7 +1230,7 @@ export function PcGamerTransferButton({
     if (size === "card") {
       return (
         <p
-          className="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-[rgba(35,165,89,0.18)] px-2.5 text-[12.5px] font-bold whitespace-nowrap text-[#7be495]"
+          className="inline-flex h-10 items-center justify-center gap-2.5 rounded-[9px] bg-[rgba(35,165,89,0.18)] px-4 text-[12.5px] font-bold whitespace-nowrap text-[#7be495]"
           title={`${fmtBRL(amountCents)} de ${clientName} já está no PC Gamer`}
         >
           <Check className="h-4.5 w-4.5 shrink-0 text-[#23a559]" aria-hidden />
@@ -1097,14 +1261,14 @@ export function PcGamerTransferButton({
 
   if (size === "card") {
     return (
-      <span className="inline-grid gap-1.5">
+      <span className="grid gap-1.5">
         <button
           type="button"
           onClick={() => transfer.mutate()}
           disabled={transfer.isPending}
           aria-label={`Transferir ${fmtBRL(amountCents)} de ${clientName} para o PC Gamer`}
           title={`Transferir ${fmtBRL(amountCents)} para o PC Gamer`}
-          className="inline-flex h-9 items-center justify-center gap-1.5 rounded-[9px] bg-gradient-to-b from-[#1a7ef5] to-[#0b2a4a] px-2.5 text-[12.5px] font-bold whitespace-nowrap text-white shadow-[0_0_14px_rgba(0,87,201,0.55)] ring-1 ring-[#7cc7ff]/60 transition hover:brightness-125 disabled:opacity-60"
+          className="inline-flex h-10 items-center justify-center gap-2.5 rounded-[9px] bg-gradient-to-b from-[#1a7ef5] to-[#0b2a4a] px-4 text-[12.5px] font-bold whitespace-nowrap text-white shadow-[0_0_14px_rgba(0,87,201,0.55)] ring-1 ring-[#7cc7ff]/60 transition hover:brightness-125 disabled:opacity-60"
         >
           <Gamepad2 className="h-4.5 w-4.5 shrink-0" aria-hidden />
           {transfer.isPending ? "Transferindo…" : "PC Gamer"}
@@ -1878,8 +2042,8 @@ export function ComprovanteButton({
         title={`Comprovante de ${client.name} — prova do pagamento já feito: ver, baixar e enviar no WhatsApp`}
         className={
           size === "large"
-            ? "inline-flex items-center gap-2 rounded-[10px] border border-[rgba(35,165,89,0.6)] bg-[rgba(35,165,89,0.13)] px-3.5 py-2 text-sm font-semibold text-[#4ade80] transition hover:bg-[rgba(35,165,89,0.25)]"
-            : "inline-flex h-9 items-center justify-center gap-1.5 rounded-[9px] border border-[rgba(35,165,89,0.6)] bg-[rgba(35,165,89,0.13)] px-2.5 text-[12.5px] font-bold whitespace-nowrap text-[#4ade80] transition hover:bg-[rgba(35,165,89,0.25)]"
+            ? "inline-flex items-center justify-center gap-2.5 rounded-[10px] border border-[rgba(35,165,89,0.6)] bg-[rgba(35,165,89,0.13)] px-5 py-2.5 text-sm font-semibold text-[#4ade80] transition hover:bg-[rgba(35,165,89,0.25)]"
+            : "inline-flex h-10 items-center justify-center gap-2.5 rounded-[9px] border border-[rgba(35,165,89,0.6)] bg-[rgba(35,165,89,0.13)] px-4 text-[12.5px] font-bold whitespace-nowrap text-[#4ade80] transition hover:bg-[rgba(35,165,89,0.25)]"
         }
       >
         <BadgeCheck className={size === "large" ? "h-4 w-4 shrink-0" : "h-4.5 w-4.5 shrink-0"} aria-hidden />
@@ -2263,7 +2427,7 @@ export function PixButton({
     <button
       type="button"
       onClick={onClick}
-      className={`inline-flex items-center gap-2 rounded-[10px] bg-gradient-to-b from-[#2bd95e] to-[#0f9d58] px-4 py-2.5 font-semibold text-white shadow-[0_0_16px_rgba(34,224,122,0.35)] transition hover:brightness-110 ${className}`}
+      className={`inline-flex items-center gap-2 rounded-[10px] bg-gradient-to-b from-[#2bd95e] to-[#0f9d58] px-4 py-2.5 font-semibold text-white shadow-[0_0_18px_rgba(34,224,122,0.4)] ring-1 ring-[#7be495]/50 transition hover:brightness-110 ${className}`}
     >
       <QrCode className="h-4.5 w-4.5" aria-hidden /> Enviar Pix
     </button>

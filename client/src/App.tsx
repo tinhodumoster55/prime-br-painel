@@ -524,6 +524,12 @@ export function App() {
   // counter and the Assistant opens her chat (she lives in the rail now,
   // not in a floating button over the content).
   const [assistantSignal, setAssistantSignal] = useState(0);
+  // Pergunta rápida tocada na Central BOT + IA (página do Bot): abre o
+  // chat da assistente já fazendo a pergunta. O nonce muda a cada toque.
+  const [assistantAsk, setAssistantAsk] = useState<{
+    text: string;
+    nonce: number;
+  } | null>(null);
   const [showMembers, setShowMembers] = useState<boolean>(
     () => typeof window !== "undefined" && window.innerWidth >= 1280,
   );
@@ -1058,7 +1064,14 @@ export function App() {
       {/* ── Main area ── */}
       {isBotPanel ? (
         <main className="flex min-w-0 flex-1 flex-col" style={{ background: C.chat }}>
-          <BotPage token={token} go={go} />
+          <BotPage
+            token={token}
+            go={go}
+            onOpenAssistant={() => setAssistantSignal((n) => n + 1)}
+            onAskAssistant={(question) =>
+              setAssistantAsk({ text: question, nonce: Date.now() })
+            }
+          />
         </main>
       ) : isCommunity ? (
         <main className="flex min-w-0 flex-1 flex-col">
@@ -1167,7 +1180,7 @@ export function App() {
 
       {showInstall && <AppInstallModal onClose={() => setShowInstall(false)} />}
 
-      <Assistant token={token} openSignal={assistantSignal} />
+      <Assistant token={token} openSignal={assistantSignal} askRequest={assistantAsk} />
     </div>
   );
 }

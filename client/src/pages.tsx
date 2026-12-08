@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 AlarmClock,
@@ -10,6 +10,7 @@ Download,
 Eye,
 Gamepad2,
 Pencil,
+Phone,
 Plus,
 RefreshCw,
 Search,
@@ -18,6 +19,7 @@ TriangleAlert,
 UserPlus,
 Users,
 Wallet,
+X,
 } from "lucide-react";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
@@ -43,7 +45,11 @@ ReceiptModal,
 ReceiptViewButton,
 SendPixModal,
 StatusBadge,
+VISUAL_STATUS_META,
+VisualStatusBadge,
 WhatsAppActions,
+visualStatusOf,
+type ClientVisualStatus,
 type PaymentDateTarget,
 } from "./components";
 import {
@@ -507,10 +513,15 @@ const PAGE_SIZE = 10;
 export function ClientsPage({ token }: { token: string }) {
   const [tab, setTab] = useState<"clientes" | "planos">("clientes");
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<"todos" | Client["status"]>("todos");
+  // Situação visual (4 cores): em_dia 🟢 · aguardando 🟡 · proximo 🟠 ·
+  // atrasado 🔴 — derivada de status + tagStatus reais (visualStatusOf).
+  const [visualFilter, setVisualFilter] = useState<"todos" | ClientVisualStatus>("todos");
   const [tagFilter, setTagFilter] = useState<
     "todas" | Client["tagStatus"]
   >("todas");
+  const [dueFilter, setDueFilter] = useState<
+    "todos" | "hoje" | "7d" | "30d" | "vencidos"
+  >("todos");
   const [sort, setSort] = useState<"vencimento" | "nome" | "valor">("vencimento");
   const [page, setPage] = useState(1);
   const [showNew, setShowNew] = useState(false);
@@ -522,9 +533,13 @@ export function ClientsPage({ token }: { token: string }) {
 
   const queryClient = useQueryClient();
   const plans = usePlans(token);
+  // A lista vem SEM filtro de status do servidor: a situação visual de 4
+  // cores mistura status da assinatura + tag do perfil, então ela (e os
+  // filtros de tag e de vencimento) é aplicada aqui no cliente, sobre a
+  // lista real. Busca e ordenação continuam no servidor, como antes.
   const clients = useQuery({
-    queryKey: ["clients", token, search, status, sort],
-    queryFn: () => api.listClients({ token, search, status, sort }),
+    queryKey: ["clients", token, search, sort],
+    queryFn: () => api.listClients({ token, search, status: "todos", sort }),
     // Always reload the list from the server when the page opens, so a
     // client registered on another visit/device can never be hidden by a
     // stale cached list kept alive in the phone's webview.
@@ -543,6 +558,19 @@ export function ClientsPage({ token }: { token: string }) {
     refetchOnMount: "always",
   });
   const totalRegistered = clientsTotal.data?.clients.length;
+  const allRegistered = clientsTotal.data?.clients ?? [];
+  // Resumo no topo — contagens reais da situação visual de todos os
+  // clientes cadastrados (não só dos que o filtro está mostrando).
+  const summary = useMemo(() => {
+    const counts: Record<ClientVisualStatus, number> = {
+      em_dia: 0,
+      aguardando: 0,
+      proximo: 0,
+      atrasado: 0,
+    };
+    for (const c of allRegistered) counts[visualStatusOf(c)] += 1;
+    return counts;
+  }, [allRegistered]);
   // Payments drive the PC Gamer transfer button on each client card: the
   // button transfers that client's latest payment that is not in the
   // cofrinho yet (same per-payment rule as the client detail).
@@ -560,27 +588,61 @@ export function ClientsPage({ token }: { token: string }) {
   });
 
   const allFetched = clients.data?.clients ?? [];
-  const all =
-    tagFilter === "todas"
-      ? allFetched
-      : allFetched.filter((c) => c.tagStatus === tagFilter);
+  const all = allFetched.filter((c) => {
+    if (visualFilter !== "todos" && visualStatusOf(c) !== visualFilter) return false;
+    if (tagFilter !== "todas" && c.tagStatus !== tagFilter) return false;
+    if (dueFilter === "hoje" && !(c.status === "proximo" && c.daysUntilDue === 0)) return false;
+    if (dueFilter === "7d" && !(c.status !== "atrasado" && c.daysUntilDue >= 0 && c.daysUntilDue <= 7)) return false;
+    if (dueFilter === "30d" && !(c.status !== "atrasado" && c.daysUntilDue >= 0 && c.daysUntilDue <= 30)) return false;
+    if (dueFilter === "vencidos" && c.status !== "atrasado") return false;
+    return true;
+  });
+  // Prazo do teste acabando: clientes que fizeram o teste (1h, 3h ou 6h),
+  // ainda não pagaram e estão a 2 dias úteis ou menos do limite de
+  // 5 dias úteis — depois do limite, sem pagamento, o painel exclui o
+  // cliente de teste automaticamente (regra aplicada no servidor).
+  const testDeadlineUrgent = allRegistered
+    .filter(
+      (c) =>
+        c.test != null &&
+        !c.test.active &&
+        c.tagStatus !== "liberada" &&
+        c.test.businessDaysRemaining <= 2,
+    )
+    .sort(
+      (a, b) =>
+        (a.test?.businessDaysRemaining ?? 0) -
+        (b.test?.businessDaysRemaining ?? 0),
+    );
   const pageCount = Math.max(1, Math.ceil(all.length / PAGE_SIZE));
   const safePage = Math.min(page, pageCount);
   const pageItems = all.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const hasFilters =
+    search.trim() !== "" ||
+    visualFilter !== "todos" ||
+    tagFilter !== "todas" ||
+    dueFilter !== "todos";
+  const clearFilters = () => {
+    setSearch("");
+    setVisualFilter("todos");
+    setTagFilter("todas");
+    setDueFilter("todos");
+    setPage(1);
+  };
 
   const iconBtn =
-    "grid h-9 w-9 place-items-center rounded-[9px] border border-[var(--border)] text-[var(--dim)] transition hover:border-[#949cf7] hover:text-white";
+    "grid h-10 w-10 shrink-0 place-items-center rounded-[9px] border border-[var(--border)] bg-[rgba(255,255,255,0.02)] text-[var(--dim)] transition hover:border-[#949cf7] hover:text-white";
 
-  // PC Gamer transfer on each client card — on the right side of the card,
-  // in the same row as the view (eye) and payment (banknote) icons, right
-  // next to the Vence Hoje / Cobrar buttons: the spot Valter marked in
-  // yellow on his screenshot. Transfers that client's latest payment that
-  // is not in the cofrinho yet; shows the green "No PC Gamer" state when
+  // PC Gamer transfer on each client card — on its own row under the
+  // view/payment/Comprovante row, next to the edit and delete icons, so
+  // every action keeps the same height and comfortable spacing even on a
+  // narrow phone card. Transfers that client's latest payment that is
+  // not in the cofrinho yet; shows the green "No PC Gamer" state when
   // everything is already transferred.
   const pcGamerCardAction = (c: Client) => {
     if (payments.isPending) {
       return (
-        <span className="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-[#2c2c55] px-2.5 text-[12.5px] font-bold whitespace-nowrap text-[var(--dim)]">
+        <span className="flex h-10 w-full items-center justify-center gap-2.5 rounded-[9px] bg-[#2c2c55] px-4 text-[12.5px] font-bold whitespace-nowrap text-[var(--dim)]">
           <Gamepad2 className="h-4.5 w-4.5 shrink-0" aria-hidden /> PC Gamer
         </span>
       );
@@ -623,15 +685,90 @@ export function ClientsPage({ token }: { token: string }) {
         onClick={() => setPaying(c)}
         aria-label={`Transferir para o PC Gamer — registrar o pagamento de ${c.name} para transferir o valor`}
         title="Registrar o pagamento para transferir o valor ao PC Gamer"
-        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-[9px] bg-gradient-to-b from-[#1a7ef5] to-[#0b2a4a] px-2.5 text-[12.5px] font-bold whitespace-nowrap text-white shadow-[0_0_14px_rgba(0,87,201,0.55)] ring-1 ring-[#7cc7ff]/60 transition hover:brightness-125"
+        className="inline-flex h-10 items-center justify-center gap-2.5 rounded-[9px] bg-gradient-to-b from-[#1a7ef5] to-[#0b2a4a] px-4 text-[12.5px] font-bold whitespace-nowrap text-white shadow-[0_0_14px_rgba(0,87,201,0.55)] ring-1 ring-[#7cc7ff]/60 transition hover:brightness-125"
       >
         <Gamepad2 className="h-4.5 w-4.5 shrink-0" aria-hidden /> PC Gamer
       </button>
     );
   };
 
+  const statusChips: {
+    id: "todos" | ClientVisualStatus;
+    label: string;
+    count: number;
+    dot?: string;
+  }[] = [
+    { id: "todos", label: "Todos", count: allRegistered.length },
+    { id: "em_dia", label: "Em dia", count: summary.em_dia, dot: VISUAL_STATUS_META.em_dia.dot },
+    { id: "aguardando", label: "Aguardando", count: summary.aguardando, dot: VISUAL_STATUS_META.aguardando.dot },
+    { id: "proximo", label: "Vence em breve", count: summary.proximo, dot: VISUAL_STATUS_META.proximo.dot },
+    { id: "atrasado", label: "Atrasados", count: summary.atrasado, dot: VISUAL_STATUS_META.atrasado.dot },
+  ];
+
+  const summaryCards: {
+    id: "todos" | ClientVisualStatus;
+    label: string;
+    count: number;
+    icon: ReactNode;
+    accent: string;
+  }[] = [
+    {
+      id: "todos",
+      label: "Total de clientes",
+      count: allRegistered.length,
+      icon: <Users className="h-5 w-5" aria-hidden />,
+      accent: "text-[#949cf7] bg-[rgba(88,101,242,0.16)] ring-[rgba(88,101,242,0.45)]",
+    },
+    {
+      id: "em_dia",
+      label: "Em dia",
+      count: summary.em_dia,
+      icon: <CheckCircle2 className="h-5 w-5" aria-hidden />,
+      accent: "text-[#22e07a] bg-[rgba(34,224,122,0.12)] ring-[rgba(34,224,122,0.4)]",
+    },
+    {
+      id: "aguardando",
+      label: "Aguardando pagamento",
+      count: summary.aguardando,
+      icon: <Clock3 className="h-5 w-5" aria-hidden />,
+      accent: "text-[#ffd97a] bg-[rgba(240,178,50,0.12)] ring-[rgba(240,178,50,0.4)]",
+    },
+    {
+      id: "proximo",
+      label: "Vencendo em breve",
+      count: summary.proximo,
+      icon: <CalendarClock className="h-5 w-5" aria-hidden />,
+      accent: "text-[#ffa25e] bg-[rgba(255,140,66,0.12)] ring-[rgba(255,140,66,0.4)]",
+    },
+    {
+      id: "atrasado",
+      label: "Atrasados",
+      count: summary.atrasado,
+      icon: <TriangleAlert className="h-5 w-5" aria-hidden />,
+      accent: "text-[#ff6b7a] bg-[rgba(242,63,67,0.12)] ring-[rgba(242,63,67,0.4)]",
+    },
+  ];
+
+  const dueHint = (c: Client): { text: string; cls: string } => {
+    if (c.status === "atrasado")
+      return { text: `há ${c.daysLate}d`, cls: "text-[#ff6b7a]" };
+    if (c.daysUntilDue === 0) return { text: "hoje", cls: "text-[#ffa25e]" };
+    if (c.daysUntilDue === 1) return { text: "amanhã", cls: "text-[#ffa25e]" };
+    if (c.daysUntilDue <= 7)
+      return { text: `em ${c.daysUntilDue}d`, cls: "text-[#ffa25e]" };
+    return { text: `em ${c.daysUntilDue}d`, cls: "text-[var(--dim)]" };
+  };
+
+  const initials = (name: string) =>
+    name
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((p) => p.charAt(0).toUpperCase())
+      .join("") || "?";
+
   return (
-    <div className="grid gap-5">
+    <div className="grid gap-4 pb-28 lg:pb-2">
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex rounded-[10px] border border-[var(--border)] bg-[#101024] p-1">
           <button
@@ -661,9 +798,10 @@ export function ClientsPage({ token }: { token: string }) {
             <button
               type="button"
               onClick={() => setShowNew(true)}
-              className="inline-flex items-center gap-2 rounded-[10px] bg-gradient-to-b from-[#5865f2] to-[#4752c4] px-4 py-2.5 font-semibold text-white shadow-[0_0_16px_rgba(88,101,242,0.35)] transition hover:brightness-110"
+              aria-label="Cadastrar novo cliente"
+              className="inline-flex items-center gap-2 rounded-[10px] bg-gradient-to-b from-[#5865f2] to-[#4752c4] px-4 py-2.5 font-semibold text-white shadow-[0_0_18px_rgba(88,101,242,0.45)] ring-1 ring-[#949cf7]/50 transition hover:brightness-110"
             >
-              <Plus className="h-4.5 w-4.5" aria-hidden /> Novo cliente
+              <UserPlus className="h-4.5 w-4.5" aria-hidden /> Novo cliente
             </button>
           </div>
         )}
@@ -673,76 +811,202 @@ export function ClientsPage({ token }: { token: string }) {
         <PlansSection token={token} />
       ) : (
         <>
-          <div className="panel-metal flex flex-col gap-3 p-3 sm:flex-row sm:items-center">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-4.5 w-4.5 -translate-y-1/2 text-[var(--dim)]" aria-hidden />
-              <input
-                aria-label="Buscar cliente por nome ou WhatsApp"
-                {...FIELDS.listClients.search}
-                className="input-dark pl-10"
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                  setPage(1);
-                }}
-                placeholder="Buscar cliente por nome, WhatsApp ou plano…"
-              />
-            </div>
-            <select
-              aria-label="Filtrar por status"
-              className="input-dark sm:w-44"
-              value={status}
-              onChange={(e) => {
-                setStatus(e.target.value as typeof status);
-                setPage(1);
-              }}
-            >
-              <option value="todos">Todos os Status</option>
-              <option value="em_dia">✅ Em Dia</option>
-              <option value="proximo">⏰ Em Breve</option>
-              <option value="atrasado">⚠️ Atrasados</option>
-            </select>
-            <select
-              aria-label="Filtrar pela tag do perfil"
-              className="input-dark sm:w-48"
-              value={tagFilter}
-              onChange={(e) => {
-                setTagFilter(e.target.value as typeof tagFilter);
-                setPage(1);
-              }}
-            >
-              <option value="todas">Todas as tags</option>
-              <option value="aguardando_pagamento">⏳ Aguardando pagamento</option>
-              <option value="liberada">✅ Tag liberada</option>
-            </select>
-            <select
-              aria-label="Ordenar clientes"
-              className="input-dark sm:w-44"
-              value={sort}
-              onChange={(e) => setSort(e.target.value as typeof sort)}
-            >
-              <option value="vencimento">Vencimento</option>
-              <option value="nome">Nome (A–Z)</option>
-              <option value="valor">Maior valor</option>
-            </select>
-            <button
-              type="button"
-              onClick={() => {
-                void clients.refetch();
-                void clientsTotal.refetch();
-              }}
-              aria-label="Atualizar lista de clientes"
-              className="inline-flex items-center justify-center gap-2 rounded-[8px] border border-[var(--border)] px-3 py-2 font-semibold text-white transition hover:bg-white/5 sm:w-auto"
-            >
-              <RefreshCw
-                className={`h-4.5 w-4.5 ${clients.isFetching || clientsTotal.isFetching ? "animate-spin" : ""}`}
-                aria-hidden
-              />
-              Atualizar
-            </button>
+          {/* Resumo — indicadores reais; tocar num cartão filtra a lista */}
+          <div
+            className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5"
+            role="group"
+            aria-label="Resumo dos clientes — tocar para filtrar por situação"
+          >
+            {summaryCards.map((s) => {
+              const active = visualFilter === s.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    setVisualFilter(s.id);
+                    setPage(1);
+                  }}
+                  aria-pressed={active}
+                  aria-label={`${s.label}: ${s.count} — filtrar clientes`}
+                  className={`panel-metal flex items-center gap-3 px-3.5 py-3 text-left transition hover:border-[#949cf7]/60 ${
+                    active ? "ring-2 ring-[#5865f2]" : ""
+                  } ${s.id === "todos" ? "col-span-2 sm:col-span-1" : ""}`}
+                >
+                  <span
+                    className={`grid h-10 w-10 shrink-0 place-items-center rounded-[10px] ring-1 ${s.accent}`}
+                    aria-hidden
+                  >
+                    {s.icon}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-xl leading-6 font-extrabold text-white tabular-nums">
+                      {clientsTotal.isPending ? "…" : s.count}
+                    </span>
+                    <span className="block truncate text-xs font-semibold text-[var(--dim)]">
+                      {s.label}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
-          {(search.trim() !== "" || status !== "todos" || tagFilter !== "todas") &&
+          {/* Aviso: prazo de 5 dias úteis do teste acabando */}
+          {testDeadlineUrgent.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-[10px] border border-[rgba(242,63,67,0.55)] bg-[rgba(242,63,67,0.12)] px-4 py-3"
+            >
+              <p className="flex items-center gap-2 text-sm font-extrabold text-[#ff8a94]">
+                <TriangleAlert className="h-5 w-5 shrink-0" aria-hidden />
+                Prazo do teste acabando —{" "}
+                {testDeadlineUrgent.length === 1
+                  ? "1 cliente pode ser excluído"
+                  : `${testDeadlineUrgent.length} clientes podem ser excluídos`}
+              </p>
+              <ul className="mt-1.5 grid gap-1 text-sm text-[#ffd7db]">
+                {testDeadlineUrgent.map((c) => (
+                  <li key={c.id}>
+                    <strong className="text-white">{c.name}</strong> — teste
+                    encerrado sem pagamento; prazo até{" "}
+                    {c.test ? fmtDateBR(c.test.deadlineDate) : ""} (
+                    {c.test?.businessDaysRemaining === 1
+                      ? "falta 1 dia útil"
+                      : `faltam ${c.test?.businessDaysRemaining ?? 0} dias úteis`}
+                    ). Sem pagamento até lá, o painel exclui este cliente de
+                    teste automaticamente.
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {/* Busca + filtros compactos */}
+          <div className="panel-metal grid gap-2.5 p-3">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4.5 w-4.5 -translate-y-1/2 text-[var(--dim)]" aria-hidden />
+                <input
+                  aria-label="Buscar cliente por nome ou WhatsApp"
+                  {...FIELDS.listClients.search}
+                  className="input-dark pr-10 pl-10"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                  placeholder="Buscar por nome, WhatsApp ou plano…"
+                />
+                {search.trim() !== "" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch("");
+                      setPage(1);
+                    }}
+                    aria-label="Limpar busca"
+                    className="absolute top-1/2 right-2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full text-[var(--dim)] transition hover:bg-white/10 hover:text-white"
+                  >
+                    <X className="h-4 w-4" aria-hidden />
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void clients.refetch();
+                  void clientsTotal.refetch();
+                }}
+                aria-label="Atualizar lista de clientes"
+                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-[8px] border border-[var(--border)] px-3 py-2 font-semibold text-white transition hover:bg-white/5"
+              >
+                <RefreshCw
+                  className={`h-4.5 w-4.5 ${clients.isFetching || clientsTotal.isFetching ? "animate-spin" : ""}`}
+                  aria-hidden
+                />
+                Atualizar
+              </button>
+            </div>
+
+            {/* Filtro por situação — chips com a cor de cada status */}
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filtrar por situação do cliente">
+              {statusChips.map((chip) => {
+                const active = visualFilter === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => {
+                      setVisualFilter(chip.id);
+                      setPage(1);
+                    }}
+                    aria-pressed={active}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-bold whitespace-nowrap transition ${
+                      active
+                        ? "bg-[#4752c4] text-white shadow-[0_0_12px_rgba(88,101,242,0.45)]"
+                        : "border border-[var(--border)] text-[var(--dim)] hover:border-[#949cf7]/60 hover:text-white"
+                    }`}
+                  >
+                    {chip.dot && (
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ background: chip.dot, boxShadow: `0 0 6px ${chip.dot}` }}
+                        aria-hidden
+                      />
+                    )}
+                    {chip.label}
+                    <span className={`tabular-nums ${active ? "text-white/85" : "text-[#949cf7]"}`}>
+                      {chip.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
+              <select
+                aria-label="Filtrar pela tag do perfil"
+                className="input-dark"
+                value={tagFilter}
+                onChange={(e) => {
+                  setTagFilter(e.target.value as typeof tagFilter);
+                  setPage(1);
+                }}
+              >
+                <option value="todas">Todas as tags</option>
+                <option value="aguardando_pagamento">⏳ Aguardando pagamento</option>
+                <option value="liberada">✅ Tag liberada</option>
+              </select>
+              <select
+                aria-label="Filtrar por vencimento"
+                className="input-dark"
+                value={dueFilter}
+                onChange={(e) => {
+                  setDueFilter(e.target.value as typeof dueFilter);
+                  setPage(1);
+                }}
+              >
+                <option value="todos">Todos os vencimentos</option>
+                <option value="hoje">Vence hoje</option>
+                <option value="7d">Próximos 7 dias</option>
+                <option value="30d">Próximos 30 dias</option>
+                <option value="vencidos">Vencidos</option>
+              </select>
+              <select
+                aria-label="Ordenar clientes"
+                className="input-dark"
+                value={sort}
+                onChange={(e) => setSort(e.target.value as typeof sort)}
+              >
+                <option value="vencimento">Vencimento</option>
+                <option value="nome">Nome (A–Z)</option>
+                <option value="valor">Maior valor</option>
+              </select>
+            </div>
+          </div>
+
+          {hasFilters &&
             totalRegistered !== undefined &&
             clients.isSuccess &&
             all.length < totalRegistered && (
@@ -757,12 +1021,7 @@ export function ClientsPage({ token }: { token: string }) {
                 </p>
                 <button
                   type="button"
-                  onClick={() => {
-                    setSearch("");
-                    setStatus("todos");
-                    setTagFilter("todas");
-                    setPage(1);
-                  }}
+                  onClick={clearFilters}
                   className="shrink-0 rounded-[8px] bg-[#f0b232] px-3 py-1.5 font-bold text-[#101024] transition hover:brightness-110"
                 >
                   Ver todos os clientes
@@ -785,125 +1044,129 @@ export function ClientsPage({ token }: { token: string }) {
                 Nenhum cliente encontrado
               </p>
               <p className="mx-auto mt-2 max-w-md text-sm text-[var(--dim)]">
-                {search || status !== "todos" || tagFilter !== "todas"
+                {hasFilters
                   ? "Ajuste a busca ou os filtros para ver outros clientes."
                   : "Cadastre o primeiro cliente para começar a controlar as assinaturas."}
               </p>
+              {hasFilters && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="mt-4 rounded-[8px] bg-[#4752c4] px-4 py-2 font-bold text-white transition hover:brightness-110"
+                >
+                  Ver todos os clientes
+                </button>
+              )}
             </div>
           )}
 
           {all.length > 0 && (
-            <div className="panel-metal overflow-hidden">
-              {/* Desktop table */}
-              <div className="hidden overflow-x-auto md:block">
-                <table className="w-full text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-[var(--border)] bg-[rgba(88,101,242,0.08)] text-[13px] tracking-wide text-[#e9e9f6] uppercase">
-                      <th className="px-4 py-3 font-semibold">Cliente</th>
-                      <th className="px-4 py-3 font-semibold">Plano</th>
-                      <th className="px-4 py-3 font-semibold">Valor</th>
-                      <th className="px-4 py-3 font-semibold">Vencimento</th>
-                      <th className="px-4 py-3 font-semibold">Status</th>
-                      <th className="px-4 py-3 font-semibold">Tag do perfil</th>
-                      <th className="px-4 py-3 text-right font-semibold">Ações</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--border)]">
-                    {pageItems.map((c) => (
-                      <tr key={c.id} className="transition hover:bg-[rgba(88,101,242,0.05)]">
-                        <td className="px-4 py-3">
-                          <p className="font-medium text-white">{c.name}</p>
-                          <p className="text-xs text-[var(--dim)]">{c.whatsapp}</p>
-                        </td>
-                        <td className="px-4 py-3 font-medium tracking-wide text-[#e9e9f6] uppercase">
-                          {c.planName || "—"}
-                        </td>
-                        <td className="px-4 py-3 font-semibold text-white">
-                          {fmtBRL(c.amountCents)}
-                          {c.previousAmountCents != null && (
-                            <span className="block text-xs font-medium text-[#ffc531]">
-                              Reajuste: era {fmtBRL(c.previousAmountCents)}
+            <>
+              <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Lista de clientes">
+                {pageItems.map((c) => {
+                  const hint = dueHint(c);
+                  return (
+                    <li
+                      key={c.id}
+                      className="panel-metal flex flex-col gap-3 p-3.5 transition hover:border-[rgba(88,101,242,0.55)] hover:shadow-[0_6px_20px_rgba(0,0,0,0.35)]"
+                    >
+                      {/* Cabeçalho do cartão: avatar, nome, WhatsApp e situação */}
+                      <div className="flex items-start gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setDetail(c)}
+                          aria-label={`Ver detalhes de ${c.name}`}
+                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                        >
+                          <span
+                            className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-gradient-to-b from-[#5865f2] to-[#7b3ff2] text-sm font-extrabold text-white ring-2 ring-[rgba(88,101,242,0.35)]"
+                            aria-hidden
+                          >
+                            {initials(c.name)}
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block truncate text-[15px] leading-5 font-bold text-white">
+                              {c.name}
                             </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-[#e9e9f6]">{fmtDateBR(c.dueDate)}</td>
-                        <td className="px-4 py-3"><StatusBadge client={c} /></td>
-                        <td className="px-4 py-3">
-                          <div className="flex flex-col items-start gap-1.5">
-                            <ClientTagBadge client={c} />
-                            <ClientTestBadge client={c} />
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center justify-end gap-2">
-                            <WhatsAppActions token={token} client={c} compact />
-                            <button type="button" className={iconBtn} aria-label={`Detalhes de ${c.name}`} onClick={() => setDetail(c)}>
-                              <Eye className="h-4.5 w-4.5" aria-hidden />
-                            </button>
-                            <button type="button" className={iconBtn} aria-label={`Registrar pagamento de ${c.name}`} onClick={() => setPaying(c)}>
-                              <Banknote className="h-4.5 w-4.5" aria-hidden />
-                            </button>
-                            <ComprovanteButton token={token} client={c} />
-                            {pcGamerCardAction(c)}
-                            <button type="button" className={iconBtn} aria-label={`Editar ${c.name}`} onClick={() => setEditing(c)}>
-                              <Pencil className="h-4.5 w-4.5" aria-hidden />
-                            </button>
-                            <button type="button" className={iconBtn} aria-label={`Excluir ${c.name}`} onClick={() => setDeleting(c)}>
-                              <Trash2 className="h-4.5 w-4.5" aria-hidden />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Mobile cards */}
-              <ul className="divide-y divide-[var(--border)] md:hidden">
-                {pageItems.map((c) => (
-                  <li key={c.id} className="p-4">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="font-medium text-white">{c.name}</p>
-                        <p className="text-xs text-[var(--dim)]">{c.whatsapp}</p>
+                            <span className="mt-0.5 flex items-center gap-1 text-xs text-[var(--dim)]">
+                              <Phone className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                              {c.whatsapp}
+                            </span>
+                          </span>
+                        </button>
+                        <VisualStatusBadge client={c} />
                       </div>
-                      <StatusBadge client={c} />
-                    </div>
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      <ClientTagBadge client={c} />
-                      <ClientTestBadge client={c} />
-                    </div>
-                    <p className="mt-2 text-sm text-[#e9e9f6]">
-                      {c.planName || "Assinatura"} · <strong>{fmtBRL(c.amountCents)}</strong> · vence {fmtDateBR(c.dueDate)}
-                    </p>
-                    {c.previousAmountCents != null && (
-                      <p className="mt-1 text-xs font-medium text-[#ffc531]">
-                        Reajuste: valor anterior {fmtBRL(c.previousAmountCents)} — aviso ativo nas mensagens
-                      </p>
-                    )}
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <WhatsAppActions token={token} client={c} compact />
-                      <button type="button" className={iconBtn} aria-label={`Detalhes de ${c.name}`} onClick={() => setDetail(c)}>
-                        <Eye className="h-4.5 w-4.5" aria-hidden />
-                      </button>
-                      <button type="button" className={iconBtn} aria-label={`Registrar pagamento de ${c.name}`} onClick={() => setPaying(c)}>
-                        <Banknote className="h-4.5 w-4.5" aria-hidden />
-                      </button>
-                      <ComprovanteButton token={token} client={c} />
-                      {pcGamerCardAction(c)}
-                      <button type="button" className={iconBtn} aria-label={`Editar ${c.name}`} onClick={() => setEditing(c)}>
-                        <Pencil className="h-4.5 w-4.5" aria-hidden />
-                      </button>
-                      <button type="button" className={iconBtn} aria-label={`Excluir ${c.name}`} onClick={() => setDeleting(c)}>
-                        <Trash2 className="h-4.5 w-4.5" aria-hidden />
-                      </button>
-                    </div>
-                  </li>
-                ))}
+
+                      {/* Plano · Valor · Vencimento */}
+                      <div className="grid grid-cols-3 gap-2 rounded-[10px] bg-[#101024] px-3 py-2.5">
+                        <div className="min-w-0">
+                          <p className="text-[10.5px] font-bold tracking-wide text-[var(--dim)] uppercase">Plano</p>
+                          <p className="mt-0.5 truncate text-[13px] font-bold text-white uppercase" title={c.planName || undefined}>
+                            {c.planName || "—"}
+                          </p>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[10.5px] font-bold tracking-wide text-[var(--dim)] uppercase">Valor</p>
+                          <p className="mt-0.5 truncate text-[13px] font-extrabold text-[#22e07a]">
+                            {fmtBRL(c.amountCents)}
+                          </p>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[10.5px] font-bold tracking-wide text-[var(--dim)] uppercase">Vencimento</p>
+                          <p className="mt-0.5 truncate text-[13px] font-bold text-white">
+                            {fmtDateBR(c.dueDate)}{" "}
+                            <span className={`text-[11px] font-bold ${hint.cls}`}>{hint.text}</span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <ClientTagBadge client={c} />
+                        <ClientTestBadge client={c} />
+                      </div>
+                      {c.previousAmountCents != null && (
+                        <p className="text-xs font-medium text-[#ffc531]">
+                          Reajuste: era {fmtBRL(c.previousAmountCents)} — aviso ativo nas mensagens
+                        </p>
+                      )}
+
+                      {/* Ações: cobrança no WhatsApp + botões em duas fileiras
+                          uniformes (todas com 40px de altura e 10px de espaço).
+                          Fileira 1: ver, pagamento e Comprovante — o Comprovante
+                          fica na MESMA linha, ocupando o espaço que sobra, sem
+                          cair para baixo nem espremer os ícones. Fileira 2:
+                          PC Gamer (largo, à esquerda) + editar + excluir. */}
+                      <div className="mt-auto grid gap-2.5 border-t border-[var(--border)] pt-3">
+                        <WhatsAppActions token={token} client={c} compact rowOnMobile />
+                        <div className="flex items-center gap-2.5">
+                          <button type="button" className={iconBtn} aria-label={`Detalhes de ${c.name}`} title={`Detalhes de ${c.name}`} onClick={() => setDetail(c)}>
+                            <Eye className="h-4.5 w-4.5" aria-hidden />
+                          </button>
+                          <button type="button" className={iconBtn} aria-label={`Registrar pagamento de ${c.name}`} title={`Registrar pagamento de ${c.name}`} onClick={() => setPaying(c)}>
+                            <Banknote className="h-4.5 w-4.5" aria-hidden />
+                          </button>
+                          <div className="min-w-0 flex-1 [&>button]:w-full">
+                            <ComprovanteButton token={token} client={c} />
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <div className="min-w-0 flex-1 [&>p]:w-full [&>p]:justify-center [&>span]:w-full [&_button]:w-full">
+                            {pcGamerCardAction(c)}
+                          </div>
+                          <button type="button" className={iconBtn} aria-label={`Editar ${c.name}`} title={`Editar ${c.name}`} onClick={() => setEditing(c)}>
+                            <Pencil className="h-4.5 w-4.5" aria-hidden />
+                          </button>
+                          <button type="button" className={`${iconBtn} hover:border-[#f23f43]/70 hover:text-[#ff6b7a]`} aria-label={`Excluir ${c.name}`} title={`Excluir ${c.name}`} onClick={() => setDeleting(c)}>
+                            <Trash2 className="h-4.5 w-4.5" aria-hidden />
+                          </button>
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3 text-sm text-[var(--dim)]">
+              <div className="panel-metal flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm text-[var(--dim)]">
                 <p>
                   Mostrando {(safePage - 1) * PAGE_SIZE + 1} a{" "}
                   {Math.min(safePage * PAGE_SIZE, all.length)} de {all.length} clientes
@@ -945,7 +1208,7 @@ export function ClientsPage({ token }: { token: string }) {
                   </button>
                 </div>
               </div>
-            </div>
+            </>
           )}
         </>
       )}

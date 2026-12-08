@@ -1,20 +1,31 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 Ban,
 Banknote,
 BarChart3,
+BellRing,
+Building2,
+Check,
 Clock3,
+Copy,
+Eye,
+EyeOff,
 Gamepad2,
 Headset,
 KeyRound,
 Mail,
+MessageSquareText,
 PiggyBank,
+QrCode,
 RefreshCw,
+RotateCcw,
 Save,
 ScrollText,
 Search,
 ShieldAlert,
+ShieldCheck,
+Smartphone,
 Trash2,
 Wallet,
 } from "lucide-react";
@@ -777,6 +788,100 @@ export function ReportsPage({ token }: { token: string }) {
 // CONFIGURAÇÕES
 // ===========================================================================
 
+type SettingsDraft = {
+  companyName: string;
+  supportWhatsapp: string;
+  supportEmail: string;
+  supportHours: string;
+  pixKey: string;
+  pixHolder: string;
+  pixBank: string;
+  pixMessage: string;
+  dueSoonDays: string;
+  templates: {
+    lembrete: string;
+    vencimento: string;
+    cobranca: string;
+    vencida: string;
+    atraso: string;
+    tresDias: string;
+    quatroDias: string;
+    venceHoje: string;
+    renovacao: string;
+  };
+};
+
+type SettingsData = {
+  companyName: string;
+  supportWhatsapp: string;
+  supportEmail: string;
+  supportHours: string;
+  dueSoonDays: number;
+  pixKey: string;
+  pixHolder: string;
+  pixBank: string;
+  pixMessage: string;
+  templates: SettingsDraft["templates"];
+};
+
+function draftFromSettings(s: SettingsData): SettingsDraft {
+  return {
+    companyName: s.companyName,
+    supportWhatsapp: s.supportWhatsapp,
+    supportEmail: s.supportEmail,
+    supportHours: s.supportHours,
+    pixKey: s.pixKey,
+    pixHolder: s.pixHolder,
+    pixBank: s.pixBank,
+    pixMessage: s.pixMessage,
+    dueSoonDays: String(s.dueSoonDays),
+    templates: { ...s.templates },
+  };
+}
+
+function SettingsCard({
+  id,
+  icon: Icon,
+  title,
+  subtitle,
+  dirty,
+  children,
+}: {
+  id: string;
+  icon: typeof Building2;
+  title: string;
+  subtitle: string;
+  dirty?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      id={id}
+      aria-label={title}
+      className="panel-metal grid min-w-0 scroll-mt-20 content-start gap-4 p-4 sm:p-5"
+    >
+      <div className="flex items-start gap-3">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] bg-[rgba(88,101,242,0.16)] text-[#949cf7]">
+          <Icon className="h-5 w-5" aria-hidden />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="font-display text-xl font-semibold tracking-wide text-white uppercase">
+            {title}
+          </h2>
+          <p className="text-sm text-[var(--dim)]">{subtitle}</p>
+        </div>
+        {dirty && (
+          <span className="mt-1 inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[rgba(240,178,50,0.14)] px-2.5 py-1 text-xs font-bold whitespace-nowrap text-[#f0b232]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#f0b232]" aria-hidden />
+            Não salvo
+          </span>
+        )}
+      </div>
+      {children}
+    </section>
+  );
+}
+
 export function SettingsPage({ token }: { token: string }) {
   const queryClient = useQueryClient();
   const settings = useQuery({
@@ -802,34 +907,90 @@ export function SettingsPage({ token }: { token: string }) {
   const [tplQuatroDias, setTplQuatroDias] = useState("");
   const [tplVenceHoje, setTplVenceHoje] = useState("");
   const [tplRenovacao, setTplRenovacao] = useState("");
-  const [loaded, setLoaded] = useState(false);
+  const [saved, setSaved] = useState<SettingsDraft | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [copiedPix, setCopiedPix] = useState(false);
+
+  const applyDraft = (d: SettingsDraft) => {
+    setCompanyName(d.companyName);
+    setSupportWhatsapp(d.supportWhatsapp);
+    setSupportEmail(d.supportEmail);
+    setSupportHours(d.supportHours);
+    setPixKey(d.pixKey);
+    setPixHolder(d.pixHolder);
+    setPixBank(d.pixBank);
+    setPixMessage(d.pixMessage);
+    setDueSoonDays(d.dueSoonDays);
+    setTplLembrete(d.templates.lembrete);
+    setTplVencimento(d.templates.vencimento);
+    setTplCobranca(d.templates.cobranca);
+    setTplVencida(d.templates.vencida);
+    setTplAtraso(d.templates.atraso);
+    setTplTresDias(d.templates.tresDias);
+    setTplQuatroDias(d.templates.quatroDias);
+    setTplVenceHoje(d.templates.venceHoje);
+    setTplRenovacao(d.templates.renovacao);
+  };
 
   useEffect(() => {
-    if (settings.data && !loaded) {
-      const s = settings.data;
-      setCompanyName(s.companyName);
-      setSupportWhatsapp(s.supportWhatsapp);
-      setSupportEmail(s.supportEmail);
-      setSupportHours(s.supportHours);
-      setPixKey(s.pixKey);
-      setPixHolder(s.pixHolder);
-      setPixBank(s.pixBank);
-      setPixMessage(s.pixMessage);
-      setDueSoonDays(String(s.dueSoonDays));
-      setTplLembrete(s.templates.lembrete);
-      setTplVencimento(s.templates.vencimento);
-      setTplCobranca(s.templates.cobranca);
-      setTplVencida(s.templates.vencida);
-      setTplAtraso(s.templates.atraso);
-      setTplTresDias(s.templates.tresDias);
-      setTplQuatroDias(s.templates.quatroDias);
-      setTplVenceHoje(s.templates.venceHoje);
-      setTplRenovacao(s.templates.renovacao);
-      setLoaded(true);
+    if (settings.data && !saved) {
+      const d = draftFromSettings(settings.data);
+      applyDraft(d);
+      setSaved(d);
     }
-  }, [settings.data, loaded]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.data, saved]);
+
+  const draft: SettingsDraft = {
+    companyName,
+    supportWhatsapp,
+    supportEmail,
+    supportHours,
+    pixKey,
+    pixHolder,
+    pixBank,
+    pixMessage,
+    dueSoonDays,
+    templates: {
+      lembrete: tplLembrete,
+      vencimento: tplVencimento,
+      cobranca: tplCobranca,
+      vencida: tplVencida,
+      atraso: tplAtraso,
+      tresDias: tplTresDias,
+      quatroDias: tplQuatroDias,
+      venceHoje: tplVenceHoje,
+      renovacao: tplRenovacao,
+    },
+  };
+
+  const dirtyEmpresa =
+    saved !== null &&
+    (draft.companyName !== saved.companyName ||
+      draft.supportWhatsapp !== saved.supportWhatsapp ||
+      draft.supportEmail !== saved.supportEmail ||
+      draft.supportHours !== saved.supportHours);
+  const dirtyPix =
+    saved !== null &&
+    (draft.pixKey !== saved.pixKey ||
+      draft.pixHolder !== saved.pixHolder ||
+      draft.pixBank !== saved.pixBank ||
+      draft.pixMessage !== saved.pixMessage);
+  const dirtyAvisos = saved !== null && draft.dueSoonDays !== saved.dueSoonDays;
+  const dirtyMensagens =
+    saved !== null &&
+    (Object.keys(draft.templates) as (keyof SettingsDraft["templates"])[]).some(
+      (k) => draft.templates[k] !== saved.templates[k],
+    );
+  const anyDirty = dirtyEmpresa || dirtyPix || dirtyAvisos || dirtyMensagens;
+
+  const discard = () => {
+    if (!saved) return;
+    applyDraft(saved);
+    setError(null);
+    setSavedMsg(null);
+  };
 
   const save = useMutation({
     mutationFn: async () =>
@@ -856,7 +1017,10 @@ export function SettingsPage({ token }: { token: string }) {
           renovacao: tplRenovacao,
         },
       }),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      const d = draftFromSettings(data);
+      applyDraft(d);
+      setSaved(d);
       void queryClient.invalidateQueries();
       setSavedMsg("Configurações salvas com sucesso.");
       setError(null);
@@ -869,15 +1033,76 @@ export function SettingsPage({ token }: { token: string }) {
     setSavedMsg(null);
     if (!companyName.trim()) {
       setError("Informe o nome da empresa.");
+      document.getElementById("cfg-empresa")?.scrollIntoView({ behavior: "smooth" });
       return;
     }
+    if (
+      supportEmail.trim() &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(supportEmail.trim())
+    ) {
+      setError("Confira o e-mail de suporte: ele parece incompleto.");
+      document.getElementById("cfg-empresa")?.scrollIntoView({ behavior: "smooth" });
+      return;
+    }
+    const days = Number(dueSoonDays);
+    if (!Number.isInteger(days) || days < 0 || days > 60) {
+      setError("A antecedência dos avisos precisa ser um número de 0 a 60 dias.");
+      document.getElementById("cfg-avisos")?.scrollIntoView({ behavior: "smooth" });
+      return;
+    }
+    setError(null);
     save.mutate();
   };
+
+  const copyPix = async () => {
+    const key = pixKey.trim();
+    if (!key) return;
+    try {
+      await navigator.clipboard.writeText(key);
+      setCopiedPix(true);
+      window.setTimeout(() => setCopiedPix(false), 2500);
+    } catch {
+      setError("Não deu para copiar automaticamente — toque na chave, selecione e copie manualmente.");
+    }
+  };
+
+  const waDigits = supportWhatsapp.replace(/\D/g, "");
+  const waTestUrl =
+    waDigits.length >= 10
+      ? `https://wa.me/${waDigits.startsWith("55") ? waDigits : `55${waDigits}`}`
+      : null;
+
+  const [activeSection, setActiveSection] = useState("cfg-empresa");
+  const scrollTo = (id: string) => {
+    setActiveSection(id);
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  // Destaque automático da aba: conforme o dono rola a página, a aba da
+  // seção que está na tela acende sozinha (só visual — nada muda nos dados).
+  useEffect(() => {
+    if (settings.isPending) return;
+    const ids = ["cfg-empresa", "cfg-pix", "cfg-avisos", "cfg-mensagens", "cfg-aplicativo", "cfg-seguranca"];
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) setActiveSection(entry.target.id);
+        }
+      },
+      { rootMargin: "-20% 0px -70% 0px" },
+    );
+    for (const id of ids) {
+      const el = document.getElementById(id);
+      if (el) observer.observe(el);
+    }
+    return () => observer.disconnect();
+  }, [settings.isPending]);
 
   // Change password
   const [currentPw, setCurrentPw] = useState("");
   const [newPw, setNewPw] = useState("");
   const [confirmPw, setConfirmPw] = useState("");
+  const [showPw, setShowPw] = useState(false);
   const [pwMsg, setPwMsg] = useState<string | null>(null);
   const [pwError, setPwError] = useState<string | null>(null);
   const changePw = useMutation({
@@ -910,160 +1135,450 @@ export function SettingsPage({ token }: { token: string }) {
     }
     changePw.mutate();
   };
+  const pwStrength =
+    newPw.length === 0 ? null : newPw.length < 6 ? 1 : newPw.length < 10 ? 2 : 3;
 
   const labelCls = "mb-1.5 block text-sm font-medium text-[var(--dim)]";
+  const saveRow = (text: string) => (
+    <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-4">
+      <PrimaryButton type="submit" disabled={save.isPending || !anyDirty}>
+        <span className="inline-flex items-center gap-2">
+          {save.isPending ? (
+            <RefreshCw className="h-4.5 w-4.5 animate-spin" aria-hidden />
+          ) : (
+            <Save className="h-4.5 w-4.5" aria-hidden />
+          )}
+          {save.isPending ? "Salvando…" : text}
+        </span>
+      </PrimaryButton>
+      {anyDirty && (
+        <button
+          type="button"
+          onClick={discard}
+          disabled={save.isPending}
+          className="inline-flex items-center gap-2 rounded-[10px] border border-[var(--border)] px-4 py-2.5 font-semibold text-white transition hover:bg-white/5 disabled:opacity-50"
+        >
+          <RotateCcw className="h-4.5 w-4.5" aria-hidden />
+          Descartar alterações
+        </button>
+      )}
+      {!anyDirty && savedMsg && (
+        <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#22e07a]">
+          <Check className="h-4.5 w-4.5" aria-hidden /> Salvo
+        </span>
+      )}
+    </div>
+  );
+
+  const templateFields: {
+    id: string;
+    label: string;
+    value: string;
+    set: (v: string) => void;
+    field: typeof FIELDS.updateSettings.templates.lembrete;
+    tall?: boolean;
+    note?: ReactNode;
+  }[] = [
+    { id: "st-tpl-lembrete", label: "Lembrete", value: tplLembrete, set: setTplLembrete, field: FIELDS.updateSettings.templates.lembrete },
+    { id: "st-tpl-venc", label: "Aviso de vencimento", value: tplVencimento, set: setTplVencimento, field: FIELDS.updateSettings.templates.vencimento },
+    { id: "st-tpl-cobr", label: "Cobrança", value: tplCobranca, set: setTplCobranca, field: FIELDS.updateSettings.templates.cobranca },
+    { id: "st-tpl-vencida", label: "Assinatura vencida", value: tplVencida, set: setTplVencida, field: FIELDS.updateSettings.templates.vencida },
+    { id: "st-tpl-atraso", label: "Pagamento atrasado", value: tplAtraso, set: setTplAtraso, field: FIELDS.updateSettings.templates.atraso },
+    { id: "st-tpl-tres", label: "Vence em 3 dias", value: tplTresDias, set: setTplTresDias, field: FIELDS.updateSettings.templates.tresDias },
+    { id: "st-tpl-quatro", label: "Vence em 4 dias", value: tplQuatroDias, set: setTplQuatroDias, field: FIELDS.updateSettings.templates.quatroDias },
+    { id: "st-tpl-vence-hoje", label: "Vence Hoje", value: tplVenceHoje, set: setTplVenceHoje, field: FIELDS.updateSettings.templates.venceHoje },
+    {
+      id: "st-tpl-renovacao",
+      label: "Comprovante de Renovação (confirmação de pagamento)",
+      value: tplRenovacao,
+      set: setTplRenovacao,
+      field: FIELDS.updateSettings.templates.renovacao,
+      tall: true,
+      note: (
+        <>
+          É a mensagem enviada ao cliente quando o pagamento é confirmado (botão na tela de
+          confirmação do pagamento e na nota fiscal). Neste modelo, {"{data}"} é a data da
+          renovação (o dia do pagamento), {"{valor}"} é o valor pago, {"{tag}"} é só a tag de
+          perfil do cliente (Tag liberada ou Aguardando pagamento), {"{vencimento}"} é o próximo
+          vencimento e {"{hora}"} sai como 23:55 — então “{"{vencimento}"} às {"{hora}"}:00”
+          aparece como “27/12/2026 às 23:55:00”. Ela sai exatamente como está aqui, sem bloco Pix
+          e sem aviso de reajuste. Se o modelo não tiver {"{tag}"}, a linha da tag do perfil é
+          incluída automaticamente antes do agradecimento final.
+        </>
+      ),
+    },
+  ];
+
+  const navItems: { id: string; label: string; short: string; icon: typeof Building2; dirty: boolean }[] = [
+    { id: "cfg-empresa", label: "Empresa e suporte", short: "Empresa", icon: Building2, dirty: dirtyEmpresa },
+    { id: "cfg-pix", label: "Pix", short: "Pix", icon: QrCode, dirty: dirtyPix },
+    { id: "cfg-avisos", label: "Avisos", short: "Avisos", icon: BellRing, dirty: dirtyAvisos },
+    { id: "cfg-mensagens", label: "Mensagens", short: "Mensagens", icon: MessageSquareText, dirty: dirtyMensagens },
+    { id: "cfg-aplicativo", label: "Aplicativo", short: "Aplicativo", icon: Smartphone, dirty: false },
+    { id: "cfg-seguranca", label: "Segurança", short: "Segurança", icon: ShieldCheck, dirty: false },
+  ];
 
   if (settings.isPending) return <div className="panel-metal h-72 animate-pulse" />;
 
   return (
-    <div className="grid gap-5 lg:grid-cols-2">
-      <AppInstallSection />
-      <form onSubmit={submit} className="panel-metal grid content-start gap-4 p-4 sm:p-5">
-        <SectionTitle>Dados e suporte</SectionTitle>
-        <div>
-          <label htmlFor="st-company" className={labelCls}>Nome da empresa</label>
-          <input id="st-company" {...FIELDS.updateSettings.companyName} className="input-dark" value={companyName} onChange={(e) => setCompanyName(e.target.value)} />
+    <div className="grid min-w-0 gap-5 pb-28 lg:pb-6">
+      <form id="settings-form" onSubmit={submit} className="grid min-w-0 gap-5">
+        {/* Menu de abas das configurações — uma faixa fina e fixa no topo:
+            abas pequenas em pílula, ícones discretos, a seção atual acesa
+            e, no celular, a faixa desliza por dentro sem ocupar altura. O
+            botão de salvar saiu daqui e virou a barra de ação no fim da
+            página (fixa embaixo, sempre visível ao alcance do polegar). */}
+        <div className="sticky top-0 z-20 -mt-1 min-w-0 bg-[#0d0d24]/85 pt-1 pb-2 backdrop-blur">
+          <div
+            role="tablist"
+            aria-label="Seções das configurações"
+            className="tab-strip flex w-full min-w-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[#1b1b3a]/95 p-1 shadow-[0_4px_14px_rgba(0,0,0,0.35)]"
+          >
+            {navItems.map((item) => {
+              const active = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => scrollTo(item.id)}
+                  aria-label={`Ir para a seção ${item.label}`}
+                  className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-[13px] font-semibold whitespace-nowrap transition ${
+                    active
+                      ? "bg-[var(--accent)] text-white shadow-[0_2px_10px_rgba(88,101,242,0.45)]"
+                      : "text-[var(--dim)] hover:bg-white/5 hover:text-white"
+                  }`}
+                >
+                  <item.icon className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden />
+                  <span className="sm:hidden">{item.short}</span>
+                  <span className="hidden sm:inline">{item.label}</span>
+                  {item.dirty && (
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${active ? "bg-[#ffd97a]" : "bg-[#f0b232]"}`}
+                      aria-hidden
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2">
+
+        <FieldError message={error} />
+        {savedMsg && !anyDirty && (
+          <p className="flex items-center gap-2 rounded-[10px] border border-[#23a559]/50 bg-[rgba(35,165,89,0.12)] px-3.5 py-2.5 text-sm font-semibold text-[#7ee2ae]">
+            <Check className="h-5 w-5 shrink-0" aria-hidden />
+            {savedMsg} Os novos valores já valem para o painel, as cobranças e o suporte.
+          </p>
+        )}
+
+        <SettingsCard
+          id="cfg-empresa"
+          icon={Building2}
+          title="Empresa e suporte"
+          subtitle="Nome da empresa, WhatsApp e e-mail de suporte e o horário de atendimento que o painel e a SOCIAL PRIME BR informam aos clientes."
+          dirty={dirtyEmpresa}
+        >
           <div>
-            <label htmlFor="st-wa" className={labelCls}>WhatsApp de suporte</label>
-            <input id="st-wa" {...FIELDS.updateSettings.supportWhatsapp} className="input-dark" value={supportWhatsapp} onChange={(e) => setSupportWhatsapp(e.target.value)} placeholder="(11) 99999-9999" inputMode="tel" />
+            <label htmlFor="st-company" className={labelCls}>Nome da empresa</label>
+            <input id="st-company" {...FIELDS.updateSettings.companyName} className="input-dark" value={companyName} onChange={(e) => setCompanyName(e.target.value)} />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="st-wa" className={labelCls}>WhatsApp de suporte</label>
+              <input id="st-wa" {...FIELDS.updateSettings.supportWhatsapp} className="input-dark" value={supportWhatsapp} onChange={(e) => setSupportWhatsapp(e.target.value)} placeholder="(11) 99999-9999" inputMode="tel" autoComplete="tel" />
+              {waTestUrl ? (
+                <a
+                  href={waTestUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-semibold text-[#22e07a] hover:underline"
+                >
+                  <WhatsAppIcon className="h-3.5 w-3.5" />
+                  Abrir conversa com este número
+                </a>
+              ) : (
+                <p className="mt-1.5 text-xs text-[var(--dim)]">Com DDD — é o número que os clientes chamam no suporte.</p>
+              )}
+            </div>
+            <div>
+              <label htmlFor="st-email" className={labelCls}>E-mail de suporte</label>
+              <input id="st-email" {...FIELDS.updateSettings.supportEmail} className="input-dark" value={supportEmail} onChange={(e) => setSupportEmail(e.target.value)} placeholder="suporte@empresa.com.br" inputMode="email" autoComplete="email" />
+              <p className="mt-1.5 text-xs text-[var(--dim)]">Aparece na página de Suporte para quem prefere escrever.</p>
+            </div>
           </div>
           <div>
-            <label htmlFor="st-email" className={labelCls}>E-mail de suporte</label>
-            <input id="st-email" {...FIELDS.updateSettings.supportEmail} className="input-dark" value={supportEmail} onChange={(e) => setSupportEmail(e.target.value)} placeholder="suporte@empresa.com.br" inputMode="email" />
+            <label htmlFor="st-hours" className={labelCls}>Horário de atendimento</label>
+            <input id="st-hours" {...FIELDS.updateSettings.supportHours} className="input-dark" value={supportHours} onChange={(e) => setSupportHours(e.target.value)} />
+            <p className="mt-1.5 text-xs text-[var(--dim)]">Texto livre — é exatamente este texto que a assistente e o suporte passam aos clientes.</p>
           </div>
-        </div>
-        <div>
-          <label htmlFor="st-hours" className={labelCls}>Horário de atendimento</label>
-          <input id="st-hours" {...FIELDS.updateSettings.supportHours} className="input-dark" value={supportHours} onChange={(e) => setSupportHours(e.target.value)} />
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2">
+          {saveRow("Salvar empresa e suporte")}
+        </SettingsCard>
+
+        <SettingsCard
+          id="cfg-pix"
+          icon={QrCode}
+          title="Pix para recebimentos"
+          subtitle="Chave, titular e banco que entram nas cobranças, no Enviar Pix e nos comprovantes dos clientes."
+          dirty={dirtyPix}
+        >
           <div>
             <label htmlFor="st-pix" className={labelCls}>Chave Pix para recebimentos</label>
-            <input id="st-pix" {...FIELDS.updateSettings.pixKey} className="input-dark" value={pixKey} onChange={(e) => setPixKey(e.target.value)} placeholder="CPF, e-mail, telefone…" />
+            <div className="flex gap-2">
+              <input id="st-pix" {...FIELDS.updateSettings.pixKey} className="input-dark min-w-0 flex-1" value={pixKey} onChange={(e) => setPixKey(e.target.value)} placeholder="CPF, e-mail, telefone…" />
+              <button
+                type="button"
+                onClick={() => void copyPix()}
+                disabled={!pixKey.trim()}
+                aria-label="Copiar chave Pix"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 font-semibold text-white transition hover:bg-white/5 disabled:opacity-45"
+              >
+                {copiedPix ? <Check className="h-4.5 w-4.5 text-[#22e07a]" aria-hidden /> : <Copy className="h-4.5 w-4.5" aria-hidden />}
+                {copiedPix ? "Copiada" : "Copiar"}
+              </button>
+            </div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="st-pix-holder" className={labelCls}>Titular do Pix</label>
+              <input id="st-pix-holder" {...FIELDS.updateSettings.pixHolder} className="input-dark" value={pixHolder} onChange={(e) => setPixHolder(e.target.value)} placeholder="Nome do titular" autoComplete="name" />
+            </div>
+            <div>
+              <label htmlFor="st-pix-bank" className={labelCls}>Banco do Pix</label>
+              <input id="st-pix-bank" {...FIELDS.updateSettings.pixBank} className="input-dark" value={pixBank} onChange={(e) => setPixBank(e.target.value)} placeholder="Nome do banco" />
+            </div>
           </div>
           <div>
-            <label htmlFor="st-soon" className={labelCls}>Avisar vencimento com (dias de antecedência)</label>
-            <input id="st-soon" {...FIELDS.updateSettings.dueSoonDays} className="input-dark" value={dueSoonDays} onChange={(e) => setDueSoonDays(e.target.value)} />
+            <label htmlFor="st-pix-message" className={labelCls}>Mensagem Pix para clientes novos (pequena)</label>
+            <textarea id="st-pix-message" {...FIELDS.updateSettings.pixMessage} className="input-dark min-h-20 whitespace-pre-wrap" value={pixMessage} onChange={(e) => setPixMessage(e.target.value)} placeholder={"Pix: ...\nTitular: ...\nBanco: ..."} />
+            <p className="mt-1 text-xs text-[var(--dim)]">Esta mensagem curta vai junto nas cobranças do WhatsApp com chave, titular e banco.</p>
           </div>
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label htmlFor="st-pix-holder" className={labelCls}>Titular do Pix</label>
-            <input id="st-pix-holder" {...FIELDS.updateSettings.pixHolder} className="input-dark" value={pixHolder} onChange={(e) => setPixHolder(e.target.value)} placeholder="Nome do titular" />
+          <div className="rounded-[10px] border border-[var(--border)] bg-[#101024] p-3">
+            <p className="text-xs font-semibold tracking-wide text-[#e9e9f6] uppercase">Pré-visualização — Pix para clientes novos</p>
+            <pre className="mt-2 text-sm whitespace-pre-wrap text-white">{pixMessage || `💳 Pix: ${pixKey}\nTitular: ${pixHolder}\nBanco: ${pixBank}`}</pre>
           </div>
-          <div>
-            <label htmlFor="st-pix-bank" className={labelCls}>Banco do Pix</label>
-            <input id="st-pix-bank" {...FIELDS.updateSettings.pixBank} className="input-dark" value={pixBank} onChange={(e) => setPixBank(e.target.value)} placeholder="Nome do banco" />
-          </div>
-        </div>
-        <div>
-          <label htmlFor="st-pix-message" className={labelCls}>Mensagem Pix para clientes novos (pequena)</label>
-          <textarea id="st-pix-message" {...FIELDS.updateSettings.pixMessage} className="input-dark min-h-20 whitespace-pre-wrap" value={pixMessage} onChange={(e) => setPixMessage(e.target.value)} placeholder={"Pix: ...\nTitular: ...\nBanco: ..."} />
-          <p className="mt-1 text-xs text-[var(--dim)]">Esta mensagem curta vai junto nas cobranças do WhatsApp com chave, titular e banco.</p>
-        </div>
-        <div className="rounded-[10px] border border-[var(--border)] bg-[#101024] p-3">
-          <p className="text-xs font-semibold tracking-wide text-[#e9e9f6] uppercase">Pré-visualização — Pix para clientes novos</p>
-          <pre className="mt-2 text-sm whitespace-pre-wrap text-white">{pixMessage || `💳 Pix: ${pixKey}\nTitular: ${pixHolder}\nBanco: ${pixBank}`}</pre>
-        </div>
-        <p className="text-xs text-[var(--dim)]">
-          Clientes com vencimento dentro desse prazo aparecem como “Em Breve” no painel e nas cobranças.
-        </p>
-        <FieldError message={error} />
-        {savedMsg && (
-          <p className="rounded-[10px] bg-[rgba(34,224,122,0.12)] px-3 py-2 text-sm text-[#22e07a]">{savedMsg}</p>
-        )}
-        <PrimaryButton type="submit" disabled={save.isPending}>
-          <span className="inline-flex items-center gap-2">
-            <Save className="h-4.5 w-4.5" aria-hidden /> {save.isPending ? "Salvando…" : "Salvar configurações"}
-          </span>
-        </PrimaryButton>
-      </form>
+          {saveRow("Salvar dados do Pix")}
+        </SettingsCard>
 
-      <div className="grid content-start gap-5">
-        <form onSubmit={submit} className="panel-metal grid content-start gap-4 p-4 sm:p-5">
-          <SectionTitle>Mensagens do WhatsApp</SectionTitle>
-          <p className="text-sm text-[var(--dim)]">
-            Use {"{nome}"}, {"{plano}"}, {"{valor}"}, {"{valor_anterior}"} e {"{novo_valor}"} (reajuste), {"{data}"}, {"{hora}"} (sai como 23:55, a hora do vencimento), {"{dias}"} (dias de atraso), {"{dias_restantes}"} (dias até vencer), {"{tag}"} (só a tag de perfil do cliente — Tag liberada ou Aguardando pagamento — usada no Comprovante de Renovação), {"{pix}"}, {"{titular}"} e {"{banco}"} — o painel
-            substitui automaticamente pelos dados do cliente ao enviar. Se o modelo não usar os dados do Pix,
-            a mensagem Pix curta (chave, titular Valter A Borges e banco Mercado Pago) é acrescentada ao final da cobrança — menos na mensagem Vence Hoje e no Comprovante de Renovação, que saem exatamente como estão nos modelos, sem Pix e sem aviso de reajuste.
+        <SettingsCard
+          id="cfg-avisos"
+          icon={BellRing}
+          title="Avisos de vencimento"
+          subtitle="Com quantos dias de antecedência um vencimento passa a ser tratado como “vence em breve” no painel inteiro."
+          dirty={dirtyAvisos}
+        >
+          <div className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
+            <div>
+              <label htmlFor="st-soon" className={labelCls}>Avisar vencimento com (dias de antecedência)</label>
+              <input id="st-soon" {...FIELDS.updateSettings.dueSoonDays} className="input-dark" value={dueSoonDays} onChange={(e) => setDueSoonDays(e.target.value)} inputMode="numeric" />
+            </div>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Atalhos de antecedência">
+              {[3, 5, 7, 10].map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setDueSoonDays(String(d))}
+                  aria-pressed={dueSoonDays === String(d)}
+                  className={`min-h-9 rounded-lg px-3 text-sm font-bold transition ${
+                    dueSoonDays === String(d)
+                      ? "bg-[var(--accent)] text-white"
+                      : "border border-[var(--border)] text-[var(--dim)] hover:bg-white/5 hover:text-white"
+                  }`}
+                >
+                  {d} dias
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="text-sm leading-relaxed text-[var(--dim)]">
+            Clientes com vencimento dentro desse prazo aparecem como “Em Breve” nos cartões de
+            Clientes, nas Cobranças, nos relatórios e nas respostas da assistente — e é esse prazo
+            que separa quem está em dia de quem vence em breve.
           </p>
-          <div>
-            <label htmlFor="st-tpl-lembrete" className={labelCls}>Lembrete</label>
-            <textarea id="st-tpl-lembrete" {...FIELDS.updateSettings.templates.lembrete} className="input-dark min-h-24" value={tplLembrete} onChange={(e) => setTplLembrete(e.target.value)} />
-          </div>
-          <div>
-            <label htmlFor="st-tpl-venc" className={labelCls}>Aviso de vencimento</label>
-            <textarea id="st-tpl-venc" {...FIELDS.updateSettings.templates.vencimento} className="input-dark min-h-24" value={tplVencimento} onChange={(e) => setTplVencimento(e.target.value)} />
-          </div>
-          <div>
-            <label htmlFor="st-tpl-cobr" className={labelCls}>Cobrança</label>
-            <textarea id="st-tpl-cobr" {...FIELDS.updateSettings.templates.cobranca} className="input-dark min-h-24" value={tplCobranca} onChange={(e) => setTplCobranca(e.target.value)} />
-          </div>
-          <div>
-            <label htmlFor="st-tpl-vencida" className={labelCls}>Assinatura vencida</label>
-            <textarea id="st-tpl-vencida" {...FIELDS.updateSettings.templates.vencida} className="input-dark min-h-24" value={tplVencida} onChange={(e) => setTplVencida(e.target.value)} />
-          </div>
-          <div>
-            <label htmlFor="st-tpl-atraso" className={labelCls}>Pagamento atrasado</label>
-            <textarea id="st-tpl-atraso" {...FIELDS.updateSettings.templates.atraso} className="input-dark min-h-24" value={tplAtraso} onChange={(e) => setTplAtraso(e.target.value)} />
-          </div>
-          <div>
-            <label htmlFor="st-tpl-tres" className={labelCls}>Vence em 3 dias</label>
-            <textarea id="st-tpl-tres" {...FIELDS.updateSettings.templates.tresDias} className="input-dark min-h-24" value={tplTresDias} onChange={(e) => setTplTresDias(e.target.value)} />
-          </div>
-          <div>
-            <label htmlFor="st-tpl-quatro" className={labelCls}>Vence em 4 dias</label>
-            <textarea id="st-tpl-quatro" {...FIELDS.updateSettings.templates.quatroDias} className="input-dark min-h-24" value={tplQuatroDias} onChange={(e) => setTplQuatroDias(e.target.value)} />
-          </div>
-          <div>
-            <label htmlFor="st-tpl-vence-hoje" className={labelCls}>Vence Hoje</label>
-            <textarea id="st-tpl-vence-hoje" {...FIELDS.updateSettings.templates.venceHoje} className="input-dark min-h-24" value={tplVenceHoje} onChange={(e) => setTplVenceHoje(e.target.value)} />
-          </div>
-          <div>
-            <label htmlFor="st-tpl-renovacao" className={labelCls}>Comprovante de Renovação (confirmação de pagamento)</label>
-            <textarea id="st-tpl-renovacao" {...FIELDS.updateSettings.templates.renovacao} className="input-dark min-h-44" value={tplRenovacao} onChange={(e) => setTplRenovacao(e.target.value)} />
-            <p className="mt-1 text-xs text-[var(--dim)]">
-              É a mensagem enviada ao cliente quando o pagamento é confirmado (botão na tela de confirmação do pagamento e na nota fiscal). Neste modelo, {"{data}"} é a data da renovação (o dia do pagamento), {"{valor}"} é o valor pago, {"{tag}"} é só a tag de perfil do cliente (Tag liberada ou Aguardando pagamento), {"{vencimento}"} é o próximo vencimento e {"{hora}"} sai como 23:55 — então “{"{vencimento}"} às {"{hora}"}:00” aparece como “27/12/2026 às 23:55:00”. Ela sai exatamente como está aqui, sem bloco Pix e sem aviso de reajuste. Se o modelo não tiver {"{tag}"}, a linha da tag do perfil é incluída automaticamente antes do agradecimento final.
+          {saveRow("Salvar avisos")}
+        </SettingsCard>
+
+        <SettingsCard
+          id="cfg-mensagens"
+          icon={MessageSquareText}
+          title="Mensagens do WhatsApp"
+          subtitle="Os textos que o painel monta e envia aos clientes. Os códigos entre chaves são trocados pelos dados reais de cada cliente na hora do envio."
+          dirty={dirtyMensagens}
+        >
+          <div className="rounded-[10px] border border-[var(--border)] bg-[#101024] p-3">
+            <p className="text-xs font-semibold tracking-wide text-[#e9e9f6] uppercase">Códigos que você pode usar nos textos</p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {["{nome}", "{plano}", "{valor}", "{valor_anterior}", "{novo_valor}", "{data}", "{hora}", "{dias}", "{dias_restantes}", "{tag}", "{pix}", "{titular}", "{banco}", "{vencimento}"].map((v) => (
+                <code key={v} className="rounded-md bg-[rgba(88,101,242,0.16)] px-2 py-1 text-xs font-semibold text-[#c7ccff]">{v}</code>
+              ))}
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
+              {"{valor_anterior}"} e {"{novo_valor}"} são do aviso de reajuste; {"{hora}"} sai como
+              23:55, a hora do vencimento; {"{tag}"} é só a tag de perfil do cliente (Tag liberada
+              ou Aguardando pagamento). Se o modelo não usar os dados do Pix, a mensagem Pix curta
+              (chave, titular e banco) é acrescentada ao final da cobrança — menos na mensagem
+              Vence Hoje e no Comprovante de Renovação, que saem exatamente como estão nos modelos,
+              sem Pix e sem aviso de reajuste.
             </p>
           </div>
-          <PrimaryButton type="submit" disabled={save.isPending}>
-            <span className="inline-flex items-center gap-2">
-              <Save className="h-4.5 w-4.5" aria-hidden /> Salvar mensagens
-            </span>
-          </PrimaryButton>
-        </form>
+          <div className="grid gap-4 xl:grid-cols-2">
+            {templateFields.map((t) => (
+              <div key={t.id} className={t.tall ? "xl:col-span-2" : undefined}>
+                <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                  <label htmlFor={t.id} className="text-sm font-medium text-[var(--dim)]">{t.label}</label>
+                  <span className="text-xs text-[var(--dim)]">{t.value.length}/2000</span>
+                </div>
+                <textarea
+                  id={t.id}
+                  {...t.field}
+                  className={`input-dark ${t.tall ? "min-h-44" : "min-h-24"}`}
+                  value={t.value}
+                  onChange={(e) => t.set(e.target.value)}
+                />
+                {t.note && <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">{t.note}</p>}
+              </div>
+            ))}
+          </div>
+          {saveRow("Salvar mensagens")}
+        </SettingsCard>
+      </form>
 
-        <form onSubmit={submitPw} className="panel-metal grid content-start gap-4 p-4 sm:p-5">
-          <SectionTitle>Trocar senha de acesso</SectionTitle>
+      <div id="cfg-aplicativo" className="scroll-mt-20">
+        <AppInstallSection />
+      </div>
+
+      <section
+        id="cfg-seguranca"
+        aria-label="Segurança e acesso"
+        className="panel-metal grid scroll-mt-20 content-start gap-4 p-4 sm:p-5"
+      >
+        <div className="flex items-start gap-3">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] bg-[rgba(88,101,242,0.16)] text-[#949cf7]">
+            <ShieldCheck className="h-5 w-5" aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 className="font-display text-xl font-semibold tracking-wide text-white uppercase">
+              Segurança e acesso
+            </h2>
+            <p className="text-sm text-[var(--dim)]">
+              A senha protege o painel inteiro: clientes, pagamentos e configurações. Troque se
+              você compartilhou a senha com alguém.
+            </p>
+          </div>
+        </div>
+        <form onSubmit={submitPw} className="grid content-start gap-4">
           <div>
             <label htmlFor="pw-current" className={labelCls}>Senha atual</label>
-            <input id="pw-current" {...FIELDS.changePassword.currentPassword} className="input-dark" type="password" value={currentPw} onChange={(e) => setCurrentPw(e.target.value)} autoComplete="current-password" />
+            <input id="pw-current" {...FIELDS.changePassword.currentPassword} className="input-dark" type={showPw ? "text" : "password"} value={currentPw} onChange={(e) => setCurrentPw(e.target.value)} autoComplete="current-password" />
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="pw-new" className={labelCls}>Nova senha</label>
-              <input id="pw-new" {...FIELDS.changePassword.newPassword} className="input-dark" type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} autoComplete="new-password" />
+              <input id="pw-new" {...FIELDS.changePassword.newPassword} className="input-dark" type={showPw ? "text" : "password"} value={newPw} onChange={(e) => setNewPw(e.target.value)} autoComplete="new-password" />
+              {pwStrength !== null && (
+                <div className="mt-2">
+                  <div className="flex gap-1" aria-hidden>
+                    {[1, 2, 3].map((n) => (
+                      <span
+                        key={n}
+                        className={`h-1.5 flex-1 rounded-full ${
+                          pwStrength >= n
+                            ? pwStrength === 1
+                              ? "bg-[#f23f43]"
+                              : pwStrength === 2
+                                ? "bg-[#f0b232]"
+                                : "bg-[#23a559]"
+                            : "bg-white/10"
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <p className="mt-1 text-xs text-[var(--dim)]">
+                    Força da senha: {pwStrength === 1 ? "fraca — use ao menos 6 caracteres" : pwStrength === 2 ? "média" : "forte"}
+                  </p>
+                </div>
+              )}
             </div>
             <div>
               <label htmlFor="pw-confirm" className={labelCls}>Confirmar nova senha</label>
-              <input id="pw-confirm" {...FIELDS.changePassword.newPassword} className="input-dark" type="password" value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)} autoComplete="new-password" />
+              <input id="pw-confirm" {...FIELDS.changePassword.newPassword} className="input-dark" type={showPw ? "text" : "password"} value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)} autoComplete="new-password" />
+              {confirmPw && newPw !== confirmPw && (
+                <p className="mt-1.5 text-xs font-semibold text-[#ff8589]">A confirmação não bate com a nova senha.</p>
+              )}
             </div>
           </div>
+          <label className="flex cursor-pointer items-center gap-2 text-sm text-[var(--dim)] select-none">
+            <input
+              type="checkbox"
+              checked={showPw}
+              onChange={(e) => setShowPw(e.target.checked)}
+              className="h-4 w-4 accent-[#5865f2]"
+            />
+            {showPw ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
+            Mostrar senhas enquanto digito
+          </label>
           <FieldError message={pwError} />
           {pwMsg && (
-            <p className="rounded-[10px] bg-[rgba(34,224,122,0.12)] px-3 py-2 text-sm text-[#22e07a]">{pwMsg}</p>
+            <p className="flex items-center gap-2 rounded-[10px] border border-[#23a559]/50 bg-[rgba(35,165,89,0.12)] px-3 py-2 text-sm font-semibold text-[#7ee2ae]">
+              <Check className="h-4.5 w-4.5 shrink-0" aria-hidden />
+              {pwMsg} Use a nova senha na próxima entrada no painel.
+            </p>
+          )}
+          <div>
+            <button
+              type="submit"
+              disabled={changePw.isPending || !currentPw || !newPw || !confirmPw}
+              className="inline-flex items-center justify-center gap-2 rounded-[10px] border border-[var(--border)] px-4 py-2.5 font-semibold text-white transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <KeyRound className="h-4.5 w-4.5" aria-hidden />
+              {changePw.isPending ? "Alterando…" : "Alterar senha"}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      {/* Barra de ação das configurações — o botão Salvar alterações mora
+          aqui agora: fixa na parte de baixo da área de configurações,
+          acima da barra do aparelho no celular, sempre visível enquanto o
+          dono mexe nas opções. Envia o mesmo formulário de sempre
+          (form="settings-form"); os botões de salvar de cada cartão e o
+          Descartar continuam funcionando como antes. */}
+      <div className="sticky bottom-24 z-20 min-w-0 lg:bottom-4">
+        <div className="flex items-center gap-2 rounded-2xl border border-[rgba(88,101,242,0.5)] bg-[#1b1b3a]/95 p-2 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur">
+          <div className="flex min-w-0 flex-1 items-center pl-1.5">
+            {anyDirty && (
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#f0b232]">
+                <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#f0b232]" aria-hidden />
+                <span className="truncate">Alterações não salvas</span>
+              </span>
+            )}
+          </div>
+          {anyDirty && (
+            <button
+              type="button"
+              onClick={discard}
+              disabled={save.isPending}
+              className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold text-[var(--dim)] transition hover:bg-white/5 hover:text-white disabled:opacity-50"
+            >
+              <RotateCcw className="h-4 w-4" aria-hidden />
+              <span className="hidden sm:inline">Descartar</span>
+            </button>
           )}
           <button
             type="submit"
-            disabled={changePw.isPending}
-            className="inline-flex items-center justify-center gap-2 rounded-[10px] border border-[var(--border)] px-4 py-2.5 font-semibold text-white transition hover:bg-white/5 disabled:opacity-50"
+            form="settings-form"
+            disabled={save.isPending || !anyDirty}
+            className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl bg-gradient-to-r from-[#5865f2] to-[#7c3aed] px-5 py-2.5 text-sm font-bold text-white shadow-[0_6px_20px_rgba(88,101,242,0.5)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none"
           >
-            <KeyRound className="h-4.5 w-4.5" aria-hidden />
-            {changePw.isPending ? "Alterando…" : "Alterar senha"}
+            {save.isPending ? (
+              <RefreshCw className="h-4.5 w-4.5 animate-spin" aria-hidden />
+            ) : (
+              <Save className="h-4.5 w-4.5" aria-hidden />
+            )}
+            {save.isPending ? "Salvando…" : "Salvar alterações"}
           </button>
-        </form>
+        </div>
       </div>
     </div>
   );

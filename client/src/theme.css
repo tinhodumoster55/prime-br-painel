@@ -79,6 +79,25 @@ body {
   touch-action: pan-y;
 }
 
+/* Faixa de abas das Configurações: rola na horizontal por dentro (só as
+   abas se movem, a página continua vertical) e sem barra de rolagem
+   visível, para ficar uma linha fina e limpa no celular. O touch-action
+   pan-x pan-y é essencial: o contêiner da página (.vscroll) só permite
+   gesto vertical (pan-y), e sem liberar o pan-x aqui o navegador cancela
+   o deslize lateral antes de a faixa rolar — a última aba (Segurança)
+   ficava inalcançável no celular. */
+.tab-strip {
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+.tab-strip::-webkit-scrollbar {
+  display: none;
+}
+
 .font-display {
   font-family: var(--font-display);
 }
@@ -210,4 +229,45 @@ html.pwa-standalone .hatch-space-root {
     animation: none;
   }
   .typewriter-cursor { opacity: 0.6; }
+}
+
+/* Central BOT + IA — onda sonora da conversa por voz. Cada barra é um
+   div alto que pulsa em escala Y com atraso próprio (efeito de onda);
+   quando o analisador de áudio real está ativo (microfone aberto na
+   fase "ouvindo"), o componente escreve a altura direto no elemento e
+   desligada a animação — a onda passa a reagir à voz de verdade. */
+@keyframes spbr-wave-bounce {
+  0%, 100% { transform: scaleY(0.3); }
+  50% { transform: scaleY(1); }
+}
+.voice-wave-bar {
+  transform-origin: center;
+  border-radius: 9999px;
+}
+.voice-wave-live .voice-wave-bar {
+  animation: spbr-wave-bounce 0.9s ease-in-out infinite;
+}
+.voice-wave-calm .voice-wave-bar {
+  animation: spbr-wave-bounce 1.8s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-wave-live .voice-wave-bar,
+  .voice-wave-calm .voice-wave-bar {
+    animation: none;
+  }
+}
+
+/* Central BOT + IA — entrada discreta de cada mensagem nova no chat:
+   sobe poucos pixels desvanecendo, sem chamar atenção demais. */
+@keyframes spbr-msg-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.msg-in {
+  animation: spbr-msg-in 0.25s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg-in {
+    animation: none;
+  }
 }

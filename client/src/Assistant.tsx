@@ -1,15 +1,37 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+ArrowDown,
 AudioLines,
+CalendarDays,
+ChevronLeft,
+Clock,
+CreditCard,
+Crown,
+Headphones,
+History,
+Info,
+Lock,
 Mars,
-PhoneOff,
+Mic,
 Send,
 Settings,
+Trash2,
+Users,
 Venus,
 Volume2,
 VolumeX,
 X,
+Zap,
+type LucideIcon,
 } from "lucide-react";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
@@ -28,13 +50,28 @@ const VOICE_GENDER_KEY = "spbr_assistant_voice_gender";
 // masculine pt-BR voice. The choice is saved on the device and read by
 // speakPtBR on every spoken reply.
 type VoiceGender = "feminina" | "masculina";
-const SUGGESTIONS = [
-  "Quem está atrasado?",
-  "Quem vence em breve?",
-  "Quanto recebi este mês?",
-  "Qual é o meu Pix?",
-  "Quais são meus planos?",
+// Perguntas rápidas da central BOT + IA — grade 2×3 igual à referência
+// do Valter. Cada botão manda a pergunta de verdade para a assistente,
+// que responde com os dados reais do painel (askAssistant).
+export const QUICK_QUESTIONS: {
+  label: string;
+  question: string;
+  icon: LucideIcon;
+  iconClass: string;
+}[] = [
+  { label: "Quem está atrasado?", question: "Quem está atrasado?", icon: Users, iconClass: "text-[#38bdf8]" },
+  { label: "Quem vence em breve?", question: "Quem vence em breve?", icon: Clock, iconClass: "text-[#22d3ee]" },
+  { label: "Quanto recebi este mês?", question: "Quanto recebi este mês?", icon: CalendarDays, iconClass: "text-[#38bdf8]" },
+  { label: "Qual é o meu Pix?", question: "Qual é o meu Pix?", icon: CreditCard, iconClass: "text-[#22d3ee]" },
+  { label: "Meus Planos", question: "Quais são meus planos?", icon: Crown, iconClass: "text-[#f0b232]" },
+  { label: "Falar com Suporte", question: "Falar com suporte", icon: Headphones, iconClass: "text-[#c4b5fd]" },
+];
+
+// Sugestões que já existiam antes da reformulação — continuam como
+// atalhos menores embaixo da grade, nenhuma função foi removida.
+const EXTRA_SUGGESTIONS = [
   "Quantos clientes eu tenho?",
+  "Quem vence hoje?",
   "Remover um pagamento",
   "O bot está ativo?",
 ];
@@ -48,6 +85,203 @@ type PendingRemoval = {
   id: number;
   label: string;
 };
+
+// ---------------------------------------------------------------------------
+// Histórico de conversas — salvo NESTE APARELHO (localStorage)
+//
+// A conversa atual é gravada a cada mudança e restaurada quando o painel
+// reabre, então fechar o assistente (ou a página) nunca perde mensagens.
+// "Limpar conversa" e "abrir uma conversa antiga" ARQUIVAM a conversa
+// atual na lista de anteriores antes de trocar — nada some sem o Valter
+// apagar de vez pelo botão de lixeira do histórico. As conversas ficam
+// organizadas por data (Hoje / Ontem / dd/mm/aaaa) na tela de histórico.
+// ---------------------------------------------------------------------------
+
+const GREETING_TEXT =
+  "Olá, Valter! Sou a SOCIAL PRIME BR, sua assistente. Já estou te ouvindo: é só falar comigo que eu entendo e respondo em voz alta, sem precisar tocar em nada. Também pode escrever sua pergunta. Pergunte sobre clientes atrasados, vencimentos, Pix, planos ou quanto você já recebeu — e se precisar, me peça para remover um pagamento ou um valor do PC Gamer que eu removo para você, com a sua confirmação.";
+
+function greetingMessages(): Msg[] {
+  return [{ id: 1, role: "assistant", text: GREETING_TEXT }];
+}
+
+const CURRENT_CONVO_KEY = "spbr_assistant_current_v1";
+const CONVO_HISTORY_KEY = "spbr_assistant_history_v1";
+const MAX_STORED_CONVOS = 30;
+
+type StoredConvo = {
+  id: string;
+  savedAt: number;
+  messages: Msg[];
+};
+
+function loadJson<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveJson(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // armazenamento cheio/indisponível: a conversa segue na tela, só não persiste
+  }
+}
+
+function loadStoredConvos(): StoredConvo[] {
+  const list = loadJson<StoredConvo[]>(CONVO_HISTORY_KEY);
+  if (!Array.isArray(list)) return [];
+  return list.filter(
+    (c) => c && typeof c.id === "string" && Array.isArray(c.messages),
+  );
+}
+
+function dayLabel(ts: number): string {
+  const d = new Date(ts);
+  const now = new Date();
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+  if (sameDay(d, now)) return "Hoje";
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(d, yesterday)) return "Ontem";
+  return d.toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+}
+
+function timeLabel(ts: number): string {
+  return new Date(ts).toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Respostas da IA em cartão legível — destaques e tópicos
+//
+// O texto da resposta continua EXATAMENTE o que o servidor mandou (dados
+// reais, nada é reescrito); só a APRESENTAÇÃO muda: valores em dinheiro
+// ganham verde negrito, datas e horários ganham âmbar negrito, nomes de
+// clientes cadastrados (lista real do painel) ganham ciano negrito,
+// **negrito** do texto vira negrito de verdade e linhas que começam com
+// •, -, – ou número viram tópicos com marcador — respostas longas leem
+// como uma lista organizada em vez de um blocão.
+// ---------------------------------------------------------------------------
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function highlightSegment(
+  text: string,
+  names: string[],
+  keyBase: string,
+): ReactNode[] {
+  const patterns = [
+    String.raw`R\$\s?\d{1,3}(?:\.\d{3})*,\d{2}`,
+    String.raw`R\$\s?\d+,\d{2}`,
+    String.raw`R\$\s?\d+`,
+    String.raw`\b\d{2}\/\d{2}\/\d{4}\b`,
+    String.raw`\b\d{1,2}:\d{2}(?::\d{2})?\b`,
+  ];
+  if (names.length > 0) {
+    patterns.push(
+      String.raw`(?<![\p{L}])(?:` +
+        names.map(escapeRegExp).join("|") +
+        String.raw`)(?![\p{L}])`,
+    );
+  }
+  const re = new RegExp(`(${patterns.join(")|(")})`, "giu");
+  const nodes: ReactNode[] = [];
+  let last = 0;
+  let k = 0;
+  for (const m of text.matchAll(re)) {
+    const idx = m.index ?? 0;
+    if (idx > last) nodes.push(text.slice(last, idx));
+    const kind =
+      m[6] !== undefined
+        ? "name"
+        : m[1] !== undefined || m[2] !== undefined || m[3] !== undefined
+          ? "money"
+          : "date";
+    nodes.push(
+      <span
+        key={`${keyBase}-${k}`}
+        className={
+          kind === "money"
+            ? "font-bold text-[#22e07a]"
+            : kind === "date"
+              ? "font-bold text-[#f0b232]"
+              : "font-bold text-[#7dd3fc]"
+        }
+      >
+        {m[0]}
+      </span>,
+    );
+    k += 1;
+    last = idx + m[0].length;
+  }
+  if (last < text.length) nodes.push(text.slice(last));
+  return nodes;
+}
+
+function renderRichInline(
+  text: string,
+  names: string[],
+  keyBase: string,
+): ReactNode[] {
+  const boldParts = text.split(/\*\*(.+?)\*\*/g);
+  const out: ReactNode[] = [];
+  boldParts.forEach((part, bi) => {
+    if (!part) return;
+    if (bi % 2 === 1) {
+      out.push(
+        <strong key={`${keyBase}-b${bi}`} className="font-bold text-white">
+          {part}
+        </strong>,
+      );
+      return;
+    }
+    out.push(...highlightSegment(part, names, `${keyBase}-s${bi}`));
+  });
+  return out;
+}
+
+function RichReply({ text, names }: { text: string; names: string[] }) {
+  const lines = text.split("\n");
+  return (
+    <div className="space-y-1.5">
+      {lines.map((line, i) => {
+        const t = line.trim().replace(/^#{1,6}\s+/, "");
+        if (!t) return <div key={i} className="h-1" aria-hidden />;
+        const bullet =
+          t.match(/^[•\-–*]\s+(.*)$/) ?? t.match(/^\d{1,2}[.)]\s+(.*)$/);
+        if (bullet) {
+          return (
+            <div key={i} className="flex gap-2">
+              <span
+                className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#8b5cf6] shadow-[0_0_6px_rgba(139,92,246,0.8)]"
+                aria-hidden
+              />
+              <span className="min-w-0 flex-1">
+                {renderRichInline(bullet[1] ?? "", names, `l${i}`)}
+              </span>
+            </div>
+          );
+        }
+        return <p key={i}>{renderRichInline(t, names, `l${i}`)}</p>;
+      })}
+    </div>
+  );
+}
 
 function getVoicePref(): boolean {
   try {
@@ -556,9 +790,123 @@ function getRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
 
 type ConvoPhase = "ouvindo" | "pensando" | "falando";
 
+// Onda sonora da central (visual da referência): fileira de barras em
+// degradê verde → ciano → azul → roxo → magenta. Na fase "ouvindo" ela
+// tenta reagir à voz DE VERDADE: abre um AnalyserNode sobre o microfone
+// e escreve a altura de cada barra a partir do espectro da fala, quadro
+// a quadro. Se o navegador recusar o segundo acesso ao microfone (o
+// reconhecedor de voz já está com ele), as barras seguem na animação
+// CSS — a onda nunca fica morta. Em "falando" a animação CSS acompanha
+// a fala dela; em "pensando"/"off" as barras ficam baixas e calmas.
+const WAVE_BARS = 30;
+const WAVE_PATTERN = Array.from({ length: WAVE_BARS }, (_, i) => {
+  const t = i / (WAVE_BARS - 1);
+  const base = 22 + 74 * Math.sin(t * Math.PI);
+  const wobble = 1 + 0.16 * Math.sin(i * 2.7) * Math.cos(i * 1.3);
+  return Math.min(100, Math.max(10, base * wobble));
+});
+const WAVE_COLORS = Array.from({ length: WAVE_BARS }, (_, i) => {
+  const t = i / (WAVE_BARS - 1);
+  // 150 (verde) → 190 (ciano) → 230 (azul) → 275 (roxo) → 310 (magenta)
+  const hue = t < 0.5 ? 150 + (t / 0.5) * 80 : 230 + ((t - 0.5) / 0.5) * 80;
+  return `hsl(${Math.round(hue)} 95% 62%)`;
+});
+
+function VoiceWave({ mode }: { mode: ConvoPhase | "off" }) {
+  const barsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (mode !== "ouvindo") return;
+    let cancelled = false;
+    let raf = 0;
+    let stream: MediaStream | null = null;
+    let audioCtx: AudioContext | null = null;
+    const start = async () => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) return;
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        const Ctor =
+          window.AudioContext ??
+          (window as unknown as Record<string, unknown>)
+            .webkitAudioContext as typeof AudioContext | undefined;
+        if (!Ctor) return;
+        audioCtx = new Ctor();
+        const source = audioCtx.createMediaStreamSource(stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 64;
+        analyser.smoothingTimeConstant = 0.72;
+        source.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const tick = () => {
+          if (cancelled) return;
+          analyser.getByteFrequencyData(data);
+          const bars = barsRef.current?.children;
+          if (bars) {
+            for (let i = 0; i < bars.length; i += 1) {
+              const el = bars[i] as HTMLElement | undefined;
+              if (!el) continue;
+              const idx = Math.min(
+                data.length - 1,
+                Math.floor((i / bars.length) * data.length * 0.72),
+              );
+              const v = (data[idx] ?? 0) / 255;
+              el.style.animation = "none";
+              el.style.height = `${Math.round(10 + v * 90)}%`;
+            }
+          }
+          raf = requestAnimationFrame(tick);
+        };
+        tick();
+      } catch {
+        // Sem acesso extra ao microfone: a animação CSS assume a onda.
+      }
+    };
+    void start();
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+      stream?.getTracks().forEach((t) => t.stop());
+      if (audioCtx) void audioCtx.close().catch(() => undefined);
+    };
+  }, [mode]);
+
+  const animClass =
+    mode === "ouvindo" || mode === "falando"
+      ? "voice-wave-live"
+      : "voice-wave-calm";
+
+  return (
+    <div
+      key={mode}
+      ref={barsRef}
+      className={`flex h-11 items-center gap-[3px] ${animClass}`}
+      aria-hidden
+    >
+      {WAVE_PATTERN.map((h, i) => (
+        <span
+          key={i}
+          className="voice-wave-bar w-[3.5px] shrink-0"
+          style={{
+            height: `${mode === "pensando" || mode === "off" ? Math.min(h, 26) : h}%`,
+            background: WAVE_COLORS[i],
+            boxShadow: `0 0 6px ${WAVE_COLORS[i]}`,
+            animationDelay: `${(i % 10) * 70}ms`,
+            animationDuration: `${820 + (i % 5) * 90}ms`,
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
 export function Assistant({
   token,
   openSignal = 0,
+  askRequest = null,
 }: {
   token: string;
   // Incremented by the server-rail button in App.tsx every time Valter
@@ -566,6 +914,11 @@ export function Assistant({
   // the chat. (The assistant no longer has a floating button: it lives
   // in the Discord-style rail, as Valter asked.)
   openSignal?: number;
+  // Pergunta vinda da Central na página do Bot: tocar numa pergunta
+  // rápida lá abre este chat e já faz a pergunta — mesmo cérebro, mesma
+  // conversa. `nonce` muda a cada toque para o mesmo texto poder ser
+  // perguntado de novo.
+  askRequest?: { text: string; nonce: number } | null;
 }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -597,20 +950,67 @@ export function Assistant({
   };
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Histórico de conversas: a lista de conversas anteriores guardadas
+  // neste aparelho, se a tela de histórico está aberta, e as confirmações
+  // pendentes (limpar a conversa atual / apagar uma conversa guardada).
+  const [convoHistory, setConvoHistory] =
+    useState<StoredConvo[]>(loadStoredConvos);
+  const [showHistory, setShowHistory] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   // Hands-free voice conversation: it starts BY ITSELF as soon as the chat
   // opens — she listens continuously, answers out loud, then listens again.
   // There is no microphone button anywhere in the chat.
   const [inConvo, setInConvo] = useState(false);
   const [convoPhase, setConvoPhase] = useState<ConvoPhase>("ouvindo");
   const [liveHeard, setLiveHeard] = useState("");
-  const [messages, setMessages] = useState<Msg[]>([
-    {
-      id: 1,
-      role: "assistant",
-      text: "Olá, Valter! Sou a SOCIAL PRIME BR, sua assistente. Já estou te ouvindo: é só falar comigo que eu entendo e respondo em voz alta, sem precisar tocar em nada. Também pode escrever sua pergunta. Pergunte sobre clientes atrasados, vencimentos, Pix, planos ou quanto você já recebeu — e se precisar, me peça para remover um pagamento ou um valor do PC Gamer que eu removo para você, com a sua confirmação.",
-    },
-  ]);
-  const idRef = useRef(2);
+  // A conversa atual é restaurada do aparelho (localStorage): fechar o
+  // assistente ou recarregar o painel nunca perde as mensagens.
+  const [messages, setMessages] = useState<Msg[]>(() => {
+    const saved = loadJson<Msg[]>(CURRENT_CONVO_KEY);
+    if (
+      Array.isArray(saved) &&
+      saved.length > 0 &&
+      saved.every(
+        (m) => m && typeof m.text === "string" && typeof m.id === "number",
+      )
+    ) {
+      return saved;
+    }
+    return greetingMessages();
+  });
+  const idRef = useRef(
+    messages.reduce((mx, m) => Math.max(mx, m.id), 0) + 1,
+  );
+  // Nomes reais dos clientes cadastrados — usados SÓ para destacar os
+  // nomes nas respostas da IA (ciano negrito). Mesma query/lista que o
+  // resto do painel usa; sem cliente novo inventado.
+  const clientsQuery = useQuery({
+    queryKey: ["clients", token, "todos"],
+    queryFn: () =>
+      api.listClients({ token, search: "", status: "todos", sort: "vencimento" }),
+    enabled: open,
+  });
+  const clientNames = useMemo(() => {
+    const names = (clientsQuery.data?.clients ?? [])
+      .map((c) => c.name.trim())
+      .filter((n) => n.length >= 3);
+    return [...new Set(names)].sort((a, b) => b.length - a.length);
+  }, [clientsQuery.data]);
+  // Persiste a conversa atual e o histórico a cada mudança.
+  useEffect(() => {
+    saveJson(CURRENT_CONVO_KEY, messages);
+  }, [messages]);
+  useEffect(() => {
+    saveJson(CONVO_HISTORY_KEY, convoHistory);
+  }, [convoHistory]);
+  // Rolagem automática educada: ela só acompanha mensagens novas
+  // enquanto o Valter está perto do fim da conversa. Se ele rolar para
+  // cima para reler algo, NADA puxa a tela de volta — aparece o botão
+  // "Novas mensagens" para ele descer quando quiser. (Os helpers ficam
+  // logo depois das refs da área de mensagens.)
+  const stickRef = useRef(true);
+  const [showJumpBtn, setShowJumpBtn] = useState(false);
   // Typewriter reveal: the id of the assistant message currently being
   // written word-by-word, plus its full text and timer. While a message
   // is revealing, its bubble shows a blinking cursor and no "Ouvir"
@@ -621,6 +1021,31 @@ export function Assistant({
   const revealingFullRef = useRef<string>("");
   const typewriterTimerRef = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Anchor right after the last message, inside the scroll area: the
+  // quick questions live in the same scroll area BELOW this anchor, so
+  // auto-scroll stops at the end of the conversation instead of running
+  // past it to the very bottom of the scroll area.
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const handleMessagesScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const nearBottom =
+      el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+    stickRef.current = nearBottom;
+    setShowJumpBtn(!nearBottom);
+  };
+  const jumpToLatest = () => {
+    stickRef.current = true;
+    setShowJumpBtn(false);
+    const el = scrollRef.current;
+    const anchor = messagesEndRef.current;
+    if (el && anchor) {
+      el.scrollTop = Math.max(
+        0,
+        anchor.offsetTop + anchor.offsetHeight - el.clientHeight + 16,
+      );
+    }
+  };
   const voiceOnRef = useRef(voiceOn);
   voiceOnRef.current = voiceOn;
   // Conversation-mode refs: the recognizer callbacks are registered once and
@@ -652,8 +1077,18 @@ export function Assistant({
   }, [voiceGender]);
 
   useEffect(() => {
+    // Só desce sozinha se o Valter estiver acompanhando o fim da
+    // conversa (stickRef). Rolou para cima para reler? A tela fica onde
+    // ele deixou — sem puxões — e o botão "Novas mensagens" aparece.
+    if (!stickRef.current) return;
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    const anchor = messagesEndRef.current;
+    if (el && anchor) {
+      el.scrollTop = Math.max(
+        0,
+        anchor.offsetTop + anchor.offsetHeight - el.clientHeight + 16,
+      );
+    }
   }, [messages, open, revealingId]);
 
   useEffect(() => {
@@ -676,6 +1111,9 @@ export function Assistant({
       }
       stopSpeaking();
       setShowSettings(false);
+      setShowHistory(false);
+      setConfirmClear(false);
+      setConfirmDeleteId(null);
       setPendingRemovalBoth(null);
       // Closing the chat also ends the voice conversation and its listening.
       inConvoRef.current = false;
@@ -683,11 +1121,22 @@ export function Assistant({
       setLiveHeard("");
       stopConvoRecognizer();
     } else if (!inConvoRef.current && getRecognitionCtor() !== null) {
+      // Abrir o chat volta sempre para o fim da conversa atual.
+      stickRef.current = true;
+      setShowJumpBtn(false);
       // Opening the chat starts the voice conversation BY ITSELF: she
       // begins listening right away — Valter never taps a microphone.
       startConversation();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open ]);
+
+  // Abrir o chat (por qualquer caminho) sempre mostra o fim da conversa.
+  useEffect(() => {
+    if (open) {
+      stickRef.current = true;
+      setShowJumpBtn(false);
+    }
   }, [open ]);
 
   // The rail button (in App.tsx) opens the chat: every increment of
@@ -700,6 +1149,26 @@ export function Assistant({
     if (voiceOnRef.current) primeSpeech();
     setOpen(true);
   }, [openSignal]);
+
+  // Pergunta rápida tocada na Central (página do Bot): guarda a pergunta,
+  // abre o chat e, com ele aberto, envia pelo mesmo caminho de uma
+  // pergunta digitada/falada — resposta real do askAssistant.
+  const lastAskNonceRef = useRef(0);
+  const pendingAskRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!askRequest || askRequest.nonce === lastAskNonceRef.current) return;
+    lastAskNonceRef.current = askRequest.nonce;
+    pendingAskRef.current = askRequest.text;
+    if (voiceOnRef.current) primeSpeech();
+    setOpen(true);
+  }, [askRequest]);
+  useEffect(() => {
+    if (!open || !pendingAskRef.current) return;
+    const text = pendingAskRef.current;
+    pendingAskRef.current = null;
+    const t = window.setTimeout(() => convoSendRef.current(text), 400);
+    return () => window.clearTimeout(t);
+  }, [open ]);
 
   const toggleVoice = () => {
     const next = !voiceOn;
@@ -977,6 +1446,72 @@ export function Assistant({
     doRemoval.mutate(pending);
   };
 
+  // ---------------------------------------------------------------------
+  // Histórico de conversas — arquivar, limpar, reabrir e apagar
+  //
+  // Arquivar = guardar a conversa atual na lista de anteriores (só entra
+  // no histórico quem já trocou mensagem de verdade; a saudação sozinha
+  // não vira conversa guardada). Limpar arquiva antes de começar uma
+  // conversa nova, então "limpar" nunca apaga nada sem confirmação — e
+  // mesmo confirmado, a conversa continua no histórico até o Valter
+  // apagar de vez por lá.
+  // ---------------------------------------------------------------------
+
+  const archiveCurrentConvo = (): StoredConvo | null => {
+    if (!messages.some((m) => m.role === "user")) return null;
+    const convo: StoredConvo = {
+      id: `c${Date.now()}`,
+      savedAt: Date.now(),
+      messages,
+    };
+    setConvoHistory((h) => [convo, ...h].slice(0, MAX_STORED_CONVOS));
+    return convo;
+  };
+
+  const resetToGreeting = () => {
+    finishTypewriterInstantly();
+    stopSpeaking();
+    setPendingRemovalBoth(null);
+    setMessages(greetingMessages());
+    idRef.current = 2;
+    stickRef.current = true;
+    setShowJumpBtn(false);
+  };
+
+  // Botão "Limpar conversa" (depois da confirmação): arquiva a atual e
+  // começa uma conversa nova, do zero.
+  const clearConversation = () => {
+    setConfirmClear(false);
+    archiveCurrentConvo();
+    resetToGreeting();
+    setShowHistory(false);
+  };
+
+  // Abrir uma conversa antiga: a atual é arquivada antes (se tiver
+  // mensagens de verdade) e a antiga vira a conversa atual — dá para
+  // continuar de onde parou, com o histórico enviado à IA como sempre.
+  const openStoredConvo = (convo: StoredConvo) => {
+    archiveCurrentConvo();
+    setConvoHistory((h) => h.filter((c) => c.id !== convo.id));
+    finishTypewriterInstantly();
+    stopSpeaking();
+    setPendingRemovalBoth(null);
+    setMessages(convo.messages);
+    idRef.current =
+      convo.messages.reduce((mx, m) => Math.max(mx, m.id), 0) + 1;
+    setConfirmDeleteId(null);
+    setShowHistory(false);
+    stickRef.current = true;
+    setShowJumpBtn(false);
+  };
+
+  // Apagar de vez uma conversa do histórico (depois da confirmação na
+  // própria linha da conversa).
+  const deleteStoredConvo = (id: string) => {
+    setConvoHistory((h) => h.filter((c) => c.id !== id));
+    setConfirmDeleteId(null);
+  };
+
   // Pauses the hands-free recognizer WITHOUT ending the conversation:
   // it stops capturing and any pending restart is cancelled, and she
   // goes back to listening when the spoken reply ends
@@ -1040,6 +1575,12 @@ export function Assistant({
         setPendingRemovalBoth(null);
       }
       setError(null);
+      // Enviar uma pergunta sai da tela de histórico/confirmações e a
+      // rolagem volta a acompanhar o fim da conversa.
+      setShowHistory(false);
+      setConfirmClear(false);
+      stickRef.current = true;
+      setShowJumpBtn(false);
       if (voiceOnRef.current) primeSpeech();
       if (inConvoRef.current) {
         convoPhaseRef.current = "pensando";
@@ -1220,21 +1761,36 @@ export function Assistant({
 
       {open && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 px-3 pt-3 pb-[calc(6.5rem+env(safe-area-inset-bottom))] backdrop-blur-sm sm:justify-end sm:p-4 lg:p-6"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-[calc(6.5rem+env(safe-area-inset-bottom))] backdrop-blur-sm sm:px-6 lg:py-6"
           role="dialog"
           aria-modal="true"
           aria-label="Assistente virtual"
           onClick={() => setOpen(false)}
         >
+          {/* Janela flutuante do BOT + IA (correção de tamanho pedida pelo
+              Valter): centralizada, NUNCA em tela cheia — largura máxima
+              de 400px (420px em telas maiores) e altura limitada a 600px
+              (640px no computador), sempre dentro da área útil definida
+              pelo padding do fundo: no celular o padding de baixo
+              (6,5rem + safe-area) mantém a janela ACIMA da barra inferior
+              do app, sem cobri-la, e o de cima respeita o notch. O
+              conteúdo rola por dentro (mensagens + perguntas rápidas);
+              cabeçalho, cartão de voz e campo de escrita ficam fixos. */}
           <div
-            className="panel-metal-accent flex h-[min(660px,calc(100dvh_-_10rem))] w-full flex-col overflow-hidden rounded-[16px] sm:max-w-md"
+            className="relative flex h-full max-h-[600px] w-full max-w-[400px] flex-col overflow-hidden rounded-[24px] border border-[rgba(96,120,255,0.55)] bg-[#05050f] shadow-[0_0_0_1px_rgba(168,85,247,0.25),0_0_45px_rgba(88,101,242,0.35),0_0_90px_rgba(168,85,247,0.18)] sm:max-w-[420px] lg:max-h-[640px]"
             onClick={(e) => e.stopPropagation()}
           >
+            {/* Brilho neon decorativo do topo (azul elétrico → roxo),
+                atrás de tudo, sem interceptar toques. */}
+            <div
+              className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-[radial-gradient(ellipse_at_top_left,rgba(37,99,255,0.35),transparent_60%),radial-gradient(ellipse_at_top_right,rgba(168,85,247,0.30),transparent_60%)]"
+              aria-hidden
+            />
             {/* Header — compacto e em UMA linha no celular: avatar redondo
                 pequeno (não o logo largo, que espremia tudo), nome sem
                 quebrar, status truncado em uma linha e os botões de
                 engrenagem e X sempre inteiros e visíveis à direita. */}
-            <div className="flex shrink-0 items-center gap-2.5 border-b border-[var(--border)] bg-[rgba(88,101,242,0.08)] px-3 py-2.5">
+            <div className="relative flex shrink-0 items-center gap-2.5 border-b border-[rgba(96,120,255,0.35)] bg-[rgba(10,10,30,0.72)] px-3 py-2.5">
               <img
                 src={logoUrl}
                 alt="SOCIAL PRIME BR — TV Ao Vivo"
@@ -1249,9 +1805,33 @@ export function Assistant({
                 </p>
                 <p className="mt-0.5 flex items-center gap-1.5 text-[11px] whitespace-nowrap text-[var(--dim)]">
                   <span
-                    className={`h-2 w-2 shrink-0 rounded-full bg-[#22e07a] ${inConvo ? "animate-pulse" : ""}`}
+                    className={`h-2 w-2 shrink-0 rounded-full bg-[#22e07a] shadow-[0_0_8px_rgba(34,224,122,0.9)] ${inConvo ? "animate-pulse" : ""}`}
                     aria-hidden
                   />
+                  {inConvo && (
+                    <span
+                      className="voice-wave-live flex h-3 shrink-0 items-end gap-[2px]"
+                      aria-hidden
+                    >
+                      {[70, 100, 55].map((h, i) => (
+                        <span
+                          key={i}
+                          className="voice-wave-bar w-[3px]"
+                          style={{
+                            height: `${h}%`,
+                            background:
+                              convoPhase === "pensando"
+                                ? "#f0b232"
+                                : convoPhase === "falando"
+                                  ? "#c4b5fd"
+                                  : "#22e07a",
+                            animationDelay: `${i * 130}ms`,
+                            animationDuration: "720ms",
+                          }}
+                        />
+                      ))}
+                    </span>
+                  )}
                   <span className="truncate">
                     {inConvo
                       ? convoPhase === "ouvindo"
@@ -1273,8 +1853,8 @@ export function Assistant({
                 title="Configurações da assistente"
                 className={`grid h-10 w-10 shrink-0 place-items-center rounded-[10px] border transition ${
                   showSettings
-                    ? "border-[rgba(88,101,242,0.8)] bg-[rgba(88,101,242,0.22)] text-white"
-                    : "border-[var(--border)] text-[#b3b3d1] hover:text-white"
+                    ? "border-[rgba(88,101,242,0.8)] bg-[rgba(88,101,242,0.22)] text-white shadow-[0_0_12px_rgba(88,101,242,0.35)]"
+                    : "border-[var(--border)] text-[#b3b3d1] hover:border-[rgba(88,101,242,0.6)] hover:bg-[rgba(88,101,242,0.14)] hover:text-white"
                 }`}
               >
                 <Settings className="h-5 w-5" aria-hidden />
@@ -1283,7 +1863,7 @@ export function Assistant({
                 type="button"
                 onClick={() => setOpen(false)}
                 aria-label="Fechar assistente"
-                className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] border border-[var(--border)] text-[#b3b3d1] transition hover:text-white"
+                className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] border border-[var(--border)] text-[#b3b3d1] transition hover:border-[rgba(242,63,67,0.6)] hover:bg-[rgba(242,63,67,0.14)] hover:text-white"
               >
                 <X className="h-5 w-5" aria-hidden />
               </button>
@@ -1293,7 +1873,7 @@ export function Assistant({
                 the chat header stays clean and the messages get the room. */}
             {showSettings && (
               <div
-                className="max-h-[45%] shrink-0 vscroll overflow-y-auto border-b border-[var(--border)] bg-[#232348] px-4 py-3"
+                className="relative max-h-[45%] shrink-0 vscroll overflow-y-auto border-b border-[rgba(96,120,255,0.35)] bg-[#0a0a1e] px-4 py-3"
                 role="region"
                 aria-label="Configurações da assistente"
               >
@@ -1382,26 +1962,223 @@ export function Assistant({
                         ? `Este aparelho não tem voz ${voiceGender} em português — falo com a voz disponível no tom ${voiceGender === "masculina" ? "mais grave" : "mais agudo"}. Sua escolha fica salva.`
                         : "Sua escolha fica salva neste aparelho."}
                 </p>
+
+                {/* Conversa — histórico e limpar (com confirmação) */}
+                <p className="mt-4 mb-1.5 text-[11px] font-bold tracking-[0.04em] text-[var(--dim)] uppercase">
+                  Conversa
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSettings(false);
+                      setShowHistory(true);
+                    }}
+                    className="flex items-center justify-center gap-2 rounded-[10px] border border-[var(--border)] bg-[#101024] px-3 py-2.5 text-[13.5px] font-bold text-[#c9c9ec] transition hover:border-[rgba(88,101,242,0.6)] hover:text-white"
+                  >
+                    <History className="h-4.5 w-4.5 shrink-0" aria-hidden />
+                    Anteriores ({convoHistory.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSettings(false);
+                      setConfirmClear(true);
+                    }}
+                    disabled={!messages.some((m) => m.role === "user")}
+                    className="flex items-center justify-center gap-2 rounded-[10px] border border-[var(--border)] bg-[#101024] px-3 py-2.5 text-[13.5px] font-bold text-[#c9c9ec] transition hover:border-[rgba(242,63,67,0.6)] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Trash2 className="h-4.5 w-4.5 shrink-0" aria-hidden />
+                    Limpar conversa
+                  </button>
+                </div>
+                <p className="mt-1.5 text-[11px] text-[var(--dim)]">
+                  A conversa atual fica salva neste aparelho e as anteriores
+                  ficam no histórico, organizadas por data. Limpar guarda a
+                  conversa atual no histórico antes de começar uma nova.
+                </p>
               </div>
             )}
 
-            {/* Messages */}
-            <div ref={scrollRef} className="min-h-[7rem] flex-1 space-y-3 vscroll overflow-y-auto px-4 py-4">
+            {/* Messages / Histórico de conversas — a área do meio troca
+                entre a conversa atual e a lista de conversas anteriores;
+                o cabeçalho, o cartão de voz e o campo de escrita ficam
+                sempre visíveis dos dois jeitos. */}
+            <div className="relative flex min-h-0 flex-1 flex-col">
+            {showHistory ? (
+              <div
+                className="relative min-h-[7rem] flex-1 vscroll overflow-y-auto px-4 py-4"
+                role="region"
+                aria-label="Histórico de conversas"
+              >
+                <div className="mb-3 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowHistory(false)}
+                    aria-label="Voltar para a conversa atual"
+                    className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] border border-[var(--border)] text-[#b3b3d1] transition hover:border-[rgba(88,101,242,0.6)] hover:text-white"
+                  >
+                    <ChevronLeft className="h-5 w-5" aria-hidden />
+                  </button>
+                  <p className="flex items-center gap-1.5 font-display text-[16px] font-bold tracking-wide text-white">
+                    <History className="h-4.5 w-4.5 text-[#949cf7]" aria-hidden />
+                    Conversas anteriores
+                  </p>
+                </div>
+                {convoHistory.length === 0 ? (
+                  <p className="rounded-[14px] border border-[rgba(96,120,255,0.3)] bg-[rgba(16,16,40,0.85)] px-3.5 py-3 text-sm leading-relaxed text-[var(--dim)]">
+                    Nenhuma conversa anterior guardada ainda. Quando você
+                    limpar a conversa ou abrir uma antiga, ela aparece aqui,
+                    organizada por data — e dá para continuar de onde parou.
+                  </p>
+                ) : (
+                  <div className="space-y-4">
+                    {(() => {
+                      const groups: { label: string; items: StoredConvo[] }[] =
+                        [];
+                      for (const c of convoHistory) {
+                        const label = dayLabel(c.savedAt);
+                        const last = groups[groups.length - 1];
+                        if (last && last.label === label) last.items.push(c);
+                        else groups.push({ label, items: [c] });
+                      }
+                      return groups.map((g) => (
+                        <div key={g.label}>
+                          <p className="mb-2 px-0.5 text-[11px] font-bold tracking-[0.05em] text-[#949cf7] uppercase">
+                            {g.label}
+                          </p>
+                          <div className="space-y-2">
+                            {g.items.map((c) => {
+                              const firstQuestion = c.messages.find(
+                                (m) => m.role === "user",
+                              );
+                              return (
+                                <div
+                                  key={c.id}
+                                  className="rounded-[14px] border border-[rgba(96,120,255,0.35)] bg-[rgba(16,16,40,0.85)] px-3.5 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.3)]"
+                                >
+                                  <p className="truncate text-sm font-semibold text-white">
+                                    {firstQuestion
+                                      ? firstQuestion.text
+                                      : "Conversa com a assistente"}
+                                  </p>
+                                  <p className="mt-0.5 text-xs text-[var(--dim)]">
+                                    {timeLabel(c.savedAt)} · {c.messages.length}{" "}
+                                    {c.messages.length === 1
+                                      ? "mensagem"
+                                      : "mensagens"}
+                                  </p>
+                                  <div className="mt-2.5 flex gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => openStoredConvo(c)}
+                                      className="flex-1 rounded-[10px] bg-gradient-to-r from-[#2563ff] to-[#7c3aed] px-3 py-2 text-[13px] font-bold text-white shadow-[0_0_12px_rgba(88,101,242,0.35)] transition hover:brightness-110"
+                                    >
+                                      Abrir e continuar
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteId(c.id)}
+                                      aria-label="Apagar esta conversa do histórico"
+                                      className="grid w-10 place-items-center rounded-[10px] border border-[var(--border)] text-[#b3b3d1] transition hover:border-[rgba(242,63,67,0.6)] hover:text-white"
+                                    >
+                                      <Trash2 className="h-4.5 w-4.5" aria-hidden />
+                                    </button>
+                                  </div>
+                                  {confirmDeleteId === c.id && (
+                                    <div className="mt-2 flex items-center gap-2 rounded-[10px] bg-[rgba(242,63,67,0.12)] px-2.5 py-2">
+                                      <p className="min-w-0 flex-1 text-xs leading-snug text-[#ffb3ba]">
+                                        Apagar de vez esta conversa?
+                                      </p>
+                                      <button
+                                        type="button"
+                                        onClick={() => deleteStoredConvo(c.id)}
+                                        className="shrink-0 rounded-[8px] bg-[#f23f43] px-2.5 py-1.5 text-xs font-bold text-white transition hover:brightness-110"
+                                      >
+                                        Apagar
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteId(null)}
+                                        className="shrink-0 rounded-[8px] border border-[var(--border)] px-2.5 py-1.5 text-xs font-bold text-[#e9e9f6] transition hover:text-white"
+                                      >
+                                        Não
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ));
+                    })()}
+                  </div>
+                )}
+              </div>
+            ) : (
+            <div ref={scrollRef} onScroll={handleMessagesScroll} className="relative min-h-[7rem] flex-1 space-y-3 vscroll overflow-y-auto px-4 py-4">
+              {/* Herói da central (visual da referência): avatar com anel
+                  neon, balão de boas-vindas e status online. Aparece
+                  enquanto a conversa ainda não começou — a mensagem de
+                  saudação continua no histórico, só não duplica na tela. */}
+              {messages.length <= 1 && (
+                <div className="pb-1">
+                  <div className="flex items-start gap-3">
+                    <div className="relative shrink-0">
+                      <span
+                        className="absolute -inset-1.5 rounded-full bg-[conic-gradient(from_120deg,#2563ff,#a855f7,#ec4899,#2563ff)] opacity-70 blur-[6px]"
+                        aria-hidden
+                      />
+                      <img
+                        src={logoUrl}
+                        alt="SOCIAL PRIME BR"
+                        className="relative h-[74px] w-[74px] rounded-full border-2 border-[rgba(120,140,255,0.8)] object-cover shadow-[0_0_22px_rgba(88,101,242,0.55)]"
+                      />
+                      <span
+                        className="absolute right-0.5 bottom-0.5 h-3.5 w-3.5 rounded-full border-2 border-[#05050f] bg-[#22e07a]"
+                        aria-hidden
+                      />
+                    </div>
+                    <div className="relative min-w-0 flex-1 rounded-[16px] rounded-tl-[4px] border border-[rgba(96,120,255,0.5)] bg-[rgba(16,16,40,0.9)] px-3.5 py-3 shadow-[0_0_18px_rgba(88,101,242,0.25)]">
+                      <AudioLines className="h-4 w-4 text-[#a78bfa]" aria-hidden />
+                      <p className="mt-1.5 text-[15px] leading-snug text-white">
+                        Olá, seja bem-vindo(a) ao{" "}
+                        <strong className="font-display tracking-wide">
+                          SOCIAL PRIME BR!
+                        </strong>{" "}
+                        👑
+                      </p>
+                      <p className="mt-0.5 text-[15px] leading-snug text-[#c9c9ec]">
+                        Como posso te ajudar hoje?
+                      </p>
+                    </div>
+                  </div>
+                  <p className="mt-2.5 flex items-center gap-1.5 pl-1 text-[13px] text-[var(--dim)]">
+                    <span className="h-2 w-2 rounded-full bg-[#22e07a]" aria-hidden />
+                    Assistente Virtual{" "}
+                    <span className="font-bold text-[#22e07a]">Online</span>
+                    <span aria-hidden>·</span>
+                    <span>Bot + IA, um sistema só</span>
+                  </p>
+                </div>
+              )}
               {messages.map((m) =>
+                messages.length <= 1 && m.id === 1 ? null :
                 m.role === "user" ? (
-                  <div key={m.id} className="flex justify-end">
-                    <div className="max-w-[85%] rounded-[14px] rounded-br-[4px] bg-gradient-to-b from-[#5865f2] to-[#4752c4] px-3.5 py-2.5 text-[15px] leading-snug text-white">
+                  <div key={m.id} className="msg-in flex justify-end">
+                    <div className="max-w-[85%] rounded-[16px] rounded-br-[4px] bg-gradient-to-b from-[#5865f2] to-[#4752c4] px-3.5 py-2.5 text-[15px] leading-relaxed break-words text-white shadow-[0_4px_14px_rgba(71,82,196,0.35)]">
                       {m.text}
                     </div>
                   </div>
                 ) : (
-                  <div key={m.id} className="flex items-start gap-2">
+                  <div key={m.id} className="msg-in flex items-start gap-2">
                     <img
                       src={logoUrl}
                       alt="SOCIAL PRIME BR"
                       className="mt-0.5 h-9 w-9 shrink-0 rounded-full border border-[rgba(88,101,242,0.5)] object-cover"
                     />
-                    <div className="max-w-[85%] rounded-[14px] rounded-bl-[4px] border border-[var(--border)] bg-[#101024] px-3.5 py-2.5 text-[15px] leading-snug text-white">
+                    <div className="max-w-[85%] min-w-0 rounded-[16px] rounded-bl-[4px] border border-[rgba(96,120,255,0.35)] bg-[#101024] px-3.5 py-2.5 text-[15px] leading-relaxed break-words text-white shadow-[0_4px_16px_rgba(0,0,0,0.35)]">
                       <p className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[13px] font-bold text-[#949cf7]">
                         <span>SOCIAL PRIME BR</span>
                         <BotTag />
@@ -1411,12 +2188,14 @@ export function Assistant({
                           </span>
                         )}
                       </p>
-                      <p>
-                        {m.text}
-                        {revealingId === m.id && (
+                      {revealingId === m.id ? (
+                        <p className="whitespace-pre-wrap">
+                          {m.text}
                           <span className="typewriter-cursor" aria-hidden />
-                        )}
-                      </p>
+                        </p>
+                      ) : (
+                        <RichReply text={m.text} names={clientNames} />
+                      )}
                       {revealingId !== m.id && (
                         <button
                           type="button"
@@ -1479,63 +2258,159 @@ export function Assistant({
                   {error}
                 </p>
               )}
+              {/* Âncora do fim da conversa: a rolagem automática para
+                  aqui, na última mensagem. */}
+              <div ref={messagesEndRef} aria-hidden />
+
+              {/* Perguntas rápidas — grade 2×3 da referência: cada cartão
+                  pergunta de verdade para a IA, que responde com os dados
+                  reais do painel. Elas moram DENTRO da área de rolagem
+                  (logo abaixo da conversa) para a janela poder ser menor
+                  sem cortar nada: com a conversa longa, elas sobem junto
+                  e voltam ao tocar/rolar para cima. As sugestões antigas
+                  continuam como atalhos menores logo abaixo da grade. */}
+              <div className="border-t border-[rgba(96,120,255,0.25)] pt-3" aria-label="Perguntas rápidas">
+                <p className="mb-2 flex items-center gap-1.5 px-0.5 text-[12px] font-bold tracking-[0.05em] text-white uppercase">
+                  <Zap className="h-4 w-4 text-[#22d3ee]" aria-hidden />
+                  Perguntas rápidas
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {QUICK_QUESTIONS.map((q) => (
+                    <button
+                      key={q.label}
+                      type="button"
+                      onClick={() => sendText(q.question)}
+                      disabled={ask.isPending}
+                      className="flex min-h-[3rem] items-center gap-2.5 rounded-[14px] border border-[rgba(96,120,255,0.45)] bg-[rgba(20,20,48,0.85)] px-3 py-2.5 text-left text-[13.5px] leading-tight font-semibold text-[#e9e9f6] shadow-[0_0_10px_rgba(88,101,242,0.15)] transition hover:border-[rgba(120,140,255,0.8)] hover:bg-[rgba(38,38,84,0.9)] disabled:opacity-50"
+                    >
+                      <q.icon className={`h-5 w-5 shrink-0 ${q.iconClass}`} aria-hidden />
+                      <span>{q.label}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {EXTRA_SUGGESTIONS.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => sendText(s)}
+                      disabled={ask.isPending}
+                      className="rounded-full border border-[rgba(88,101,242,0.4)] bg-[rgba(88,101,242,0.08)] px-3 py-1.5 text-xs font-semibold text-[#c9c9ec] transition hover:bg-[rgba(88,101,242,0.18)] hover:text-white disabled:opacity-50"
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            )}
+            {showJumpBtn && !showHistory && (
+              <button
+                type="button"
+                onClick={jumpToLatest}
+                aria-label="Ir para as mensagens mais novas"
+                className="absolute right-3 bottom-3 z-10 flex items-center gap-1.5 rounded-full border border-[rgba(120,140,255,0.6)] bg-[rgba(20,20,52,0.95)] px-3 py-2 text-xs font-bold text-white shadow-[0_0_16px_rgba(88,101,242,0.45)] transition hover:brightness-125"
+              >
+                <ArrowDown className="h-4 w-4" aria-hidden />
+                Novas mensagens
+              </button>
+            )}
             </div>
 
-            {/* Voice conversation status — it starts by itself when the
-                chat opens; there is no microphone button to tap. */}
-            <div className="shrink-0 border-t border-[var(--border)] bg-[#232348] px-3 pt-2.5">
+            {/* Cartão de voz da central — microfone animado, onda sonora
+                que reage à voz e indicadores de fase (ouvindo /
+                processando / respondendo). A conversa começa sozinha
+                quando o chat abre; o botão Encerrar para tudo. */}
+            <div className="relative shrink-0 border-t border-[rgba(96,120,255,0.35)] bg-[rgba(8,8,24,0.85)] px-3 pt-2.5">
               {!inConvo ? (
-                <p className="px-1 pb-0.5 text-center text-[13px] leading-snug text-[var(--dim)]" role="status">
-                  {speechSupported
-                    ? "Conversa por voz encerrada. Feche e abra o chat para eu voltar a te ouvir — ou escreva sua pergunta."
-                    : "Neste navegador a conversa por voz não está disponível — escreva sua pergunta aqui embaixo."}
-                </p>
+                <div className="rounded-[16px] border border-[rgba(96,120,255,0.4)] bg-[rgba(14,14,36,0.9)] px-3.5 py-3">
+                  <p className="text-center text-[13px] leading-snug text-[var(--dim)]" role="status">
+                    {speechSupported
+                      ? "Conversa por voz encerrada — escreva sua pergunta ou toque abaixo para eu voltar a te ouvir."
+                      : "Neste navegador a conversa por voz não está disponível — escreva sua pergunta aqui embaixo."}
+                  </p>
+                  {speechSupported && (
+                    <button
+                      type="button"
+                      onClick={startConversation}
+                      className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#2563ff] to-[#a855f7] px-4 py-2.5 text-sm font-bold text-white shadow-[0_0_16px_rgba(88,101,242,0.45)] transition hover:brightness-110"
+                    >
+                      <Mic className="h-4.5 w-4.5" aria-hidden />
+                      Iniciar conversa por voz
+                    </button>
+                  )}
+                </div>
               ) : (
                 <div
-                  className="rounded-[14px] border border-[rgba(34,224,122,0.45)] bg-[rgba(34,224,122,0.08)] px-3.5 py-3"
+                  className="rounded-[16px] border border-[rgba(96,120,255,0.5)] bg-[rgba(14,14,36,0.92)] px-3.5 py-3 shadow-[0_0_20px_rgba(88,101,242,0.22)]"
                   role="status"
                   aria-live="polite"
                 >
                   <div className="flex items-center gap-3">
-                    <span className="relative grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#12a63c] text-white">
-                      <AudioLines className="h-5.5 w-5.5" aria-hidden />
+                    <span className="relative grid h-12 w-12 shrink-0 place-items-center rounded-full bg-gradient-to-b from-[#2bd95e] to-[#0f9d3e] text-white shadow-[0_0_18px_rgba(34,224,122,0.5)]">
+                      <Mic className="h-6 w-6" aria-hidden />
                       {convoPhase === "ouvindo" && (
-                        <span className="absolute inset-0 animate-ping rounded-full bg-[rgba(34,224,122,0.35)]" aria-hidden />
+                        <>
+                          <span className="absolute inset-0 animate-ping rounded-full bg-[rgba(34,224,122,0.35)]" aria-hidden />
+                          <span className="absolute -inset-1.5 animate-pulse rounded-full border border-[rgba(34,224,122,0.5)]" aria-hidden />
+                        </>
+                      )}
+                      {convoPhase === "falando" && (
+                        <span className="absolute -inset-1.5 animate-pulse rounded-full border border-[rgba(168,85,247,0.55)]" aria-hidden />
                       )}
                     </span>
                     <div className="min-w-0 flex-1 leading-tight">
-                      <p className="text-[15px] font-bold text-white">
+                      <p className="flex items-center gap-2 text-[16px] font-bold text-white">
                         {convoPhase === "ouvindo"
-                          ? "Ouvindo você… pode falar"
+                          ? "Ouvindo você…"
                           : convoPhase === "pensando"
-                            ? "Pensando na resposta…"
-                            : "Respondendo em voz alta…"}
+                            ? "Processando…"
+                            : "Respondendo…"}
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide uppercase ${
+                            convoPhase === "ouvindo"
+                              ? "bg-[rgba(34,224,122,0.18)] text-[#22e07a]"
+                              : convoPhase === "pensando"
+                                ? "bg-[rgba(240,178,50,0.18)] text-[#f0b232]"
+                                : "bg-[rgba(168,85,247,0.22)] text-[#c4b5fd]"
+                          }`}
+                        >
+                          {convoPhase === "ouvindo"
+                            ? "IA ouvindo"
+                            : convoPhase === "pensando"
+                              ? "IA processando"
+                              : "IA respondendo"}
+                        </span>
                       </p>
-                      <p className="truncate text-xs text-[var(--dim)]">
+                      <p className="mt-0.5 truncate text-xs text-[var(--dim)]">
                         {convoPhase === "ouvindo"
                           ? liveHeard
                             ? `Ouvindo: “${liveHeard}”`
-                            : "Fale sua pergunta — quando terminar, eu respondo."
+                            : "Fale sua pergunta…"
                           : convoPhase === "pensando"
-                            ? "Consultando os dados do seu painel…"
-                            : "Quando eu terminar de falar, volto a te ouvir."}
+                            ? "Consultando os dados reais do seu painel…"
+                            : "Respondendo em texto e voz — depois volto a te ouvir."}
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={endConversation}
                       aria-label="Encerrar a conversa por voz"
-                      className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#f23f43] px-3.5 py-2.5 text-sm font-bold text-white shadow-[0_0_14px_rgba(242,63,67,0.4)] transition hover:brightness-110"
+                      className="flex shrink-0 items-center gap-1.5 rounded-full bg-gradient-to-b from-[#ff5f6d] to-[#e11d2e] px-3.5 py-2.5 text-sm font-bold text-white shadow-[0_0_16px_rgba(242,63,67,0.45)] transition hover:brightness-110"
                     >
-                      <PhoneOff className="h-4.5 w-4.5" aria-hidden />
+                      <X className="h-4.5 w-4.5" aria-hidden />
                       Encerrar
                     </button>
                   </div>
+                  <VoiceWave mode={convoPhase} />
                 </div>
               )}
               {inConvo && (
-                <p className="pt-2 text-center text-[11px] leading-snug text-[var(--dim)]">
-                  No Chrome, o áudio da sua fala vai aos servidores do Google para virar texto — é assim que eu te entendo.
+                <p className="flex items-start gap-1.5 px-1 pt-2 text-left text-[11px] leading-snug text-[var(--dim)]">
+                  <Info className="mt-px h-3.5 w-3.5 shrink-0 text-[#38bdf8]" aria-hidden />
+                  <span>
+                    No Chrome, o áudio da sua fala vai aos servidores do Google para virar texto — é assim que eu te entendo.
+                  </span>
                 </p>
               )}
             </div>
@@ -1574,8 +2449,42 @@ export function Assistant({
               </div>
             )}
 
+            {/* Confirmação de limpar a conversa — nada é apagado sem o
+                SIM do Valter, e mesmo assim a conversa atual vai para o
+                histórico antes de a nova começar. */}
+            {confirmClear && (
+              <div
+                className="relative shrink-0 border-t border-[rgba(242,63,67,0.45)] bg-[rgba(242,63,67,0.10)] px-3 py-3"
+                role="alertdialog"
+                aria-label="Confirmar limpeza da conversa"
+              >
+                <p className="text-[13px] leading-snug text-[#ffc9cd]">
+                  Limpar a conversa atual e começar uma nova? As mensagens
+                  de agora ficam guardadas no{" "}
+                  <strong className="text-white">histórico</strong> — nada se
+                  perde.
+                </p>
+                <div className="mt-2 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={clearConversation}
+                    className="flex-1 rounded-[10px] bg-[#f23f43] px-3 py-2.5 text-sm font-bold text-white transition hover:brightness-110"
+                  >
+                    Sim, limpar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClear(false)}
+                    className="flex-1 rounded-[10px] border border-[var(--border)] bg-[#101024] px-3 py-2.5 text-sm font-bold text-[#e9e9f6] transition hover:text-white"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Input */}
-            <form onSubmit={submit} className="shrink-0 bg-[#232348] px-3 pt-2.5 pb-3">
+            <form onSubmit={submit} className="relative shrink-0 bg-[rgba(8,8,24,0.85)] px-3 pt-2.5 pb-3">
               <div className="flex items-center gap-2">
                 <label htmlFor="assistant-input" className="sr-only">
                   Escreva sua pergunta para a assistente
@@ -1583,7 +2492,7 @@ export function Assistant({
                 <input
                   id="assistant-input"
                   {...FIELDS.askAssistant.message}
-                  className="input-dark h-11 flex-1"
+                  className="input-dark h-12 flex-1 !rounded-full !border-[rgba(96,120,255,0.4)] !bg-[#0b0b1e] px-4"
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   placeholder="Escreva sua pergunta…"
@@ -1594,38 +2503,19 @@ export function Assistant({
                   type="submit"
                   disabled={ask.isPending || !input.trim()}
                   aria-label="Enviar pergunta para a assistente"
-                  className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-gradient-to-b from-[#2bd95e] to-[#12a63c] text-white shadow-[0_0_14px_rgba(34,224,122,0.35)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+                  className="grid h-12 w-12 shrink-0 place-items-center rounded-[14px] bg-gradient-to-br from-[#8b5cf6] via-[#6366f1] to-[#2563ff] text-white shadow-[0_0_18px_rgba(124,58,237,0.5)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
                 >
                   <Send className="h-5 w-5" aria-hidden />
                 </button>
               </div>
-              <p className="mt-2 text-center text-xs text-[var(--dim)]">
+              <p className="mt-2 flex items-center justify-center gap-1.5 text-center text-xs text-[var(--dim)]">
+                <Lock className="h-3.5 w-3.5 shrink-0 text-[#38bdf8]" aria-hidden />
                 {inConvo
                   ? "Estou te ouvindo — é só falar. Ou escreva aqui se preferir."
                   : "Escreva sua pergunta aqui."}
               </p>
             </form>
 
-            {/* Quick suggestions — footer of the chat, below the input,
-                so the conversation area above stays clean. */}
-            <div className="shrink-0 border-t border-[var(--border)] bg-[#232348] px-3 pt-2 pb-2.5" aria-label="Perguntas rápidas">
-              <p className="mb-1.5 px-1 text-[11px] font-bold tracking-[0.04em] text-[var(--dim)] uppercase">
-                Perguntas rápidas — toque para perguntar
-              </p>
-              <div className="flex max-h-[4.6rem] flex-wrap gap-1.5 vscroll overflow-y-auto pr-0.5">
-                {SUGGESTIONS.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => sendText(s)}
-                    disabled={ask.isPending}
-                    className="rounded-full border border-[rgba(88,101,242,0.45)] bg-[rgba(88,101,242,0.08)] px-3 py-1.5 text-xs font-semibold text-[#e9e9f6] transition hover:bg-[rgba(88,101,242,0.18)] disabled:opacity-50"
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-            </div>
           </div>
         </div>
       )}
